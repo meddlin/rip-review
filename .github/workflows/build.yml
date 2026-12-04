@@ -130,10 +130,12 @@ jobs:
         run: shellcheck host/setup.sh
       - name: ansible-lint
         working-directory: host
+        # One virtualenv for ansible-galaxy and ansible-lint, so the lint sees the collections
         run: |
-          pipx install ansible-lint
-          ansible-galaxy collection install -r requirements.yml
-          ansible-lint
+          python3 -m venv "$RUNNER_TEMP/lint"
+          "$RUNNER_TEMP/lint/bin/pip" install --quiet ansible-lint
+          "$RUNNER_TEMP/lint/bin/ansible-galaxy" collection install -r requirements.yml
+          "$RUNNER_TEMP/lint/bin/ansible-lint" --offline
 
   publish:
     needs: [unit-tests, typecheck, image, pinned-actions, host-setup]
