@@ -1,5 +1,7 @@
-# Tests every push and pull request. On main and on version tags (v1.2.3) it also builds the
-# Docker image and publishes it to GitHub Container Registry:
+# Runs on every pull request and every push:
+#   test  - npm build, type check and unit tests
+#   image - builds the Docker image and checks that it starts and serves the login page
+# On main and on version tags (v1.2.3) it then publishes the image to GitHub Container Registry:
 #   main   -> ghcr.io/<owner>/rip-review:latest and :<commit sha>
 #   v1.2.3 -> ghcr.io/<owner>/rip-review:1.2.3 and :<commit sha>
 # The homelab ripping-vm playbook pulls the tag set in its rip_review_version variable.
@@ -11,6 +13,12 @@ on:
     branches: [main]
     tags: ["v*"]
   pull_request:
+
+# A new push to a pull request cancels that pull request's older run. Runs on main and tags
+# always finish, so every commit there gets published.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
   # beets version baked into the image. The VM's review-rips CLI shares the same beets library
@@ -35,8 +43,56 @@ jobs:
       - run: npm run typecheck
       - run: npm test
 
+  image:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-buildx-action@v3
+
+      # Layers are cached in GitHub Actions' cache, so the slow apt and beets layers are
+      # rebuilt only when the Dockerfile or BEETS_VERSION changes.
+      - name: Build image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          load: true
+          tags: rip-review:ci
+          build-args: BEETS_VERSION=${{ env.BEETS_VERSION }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      - name: Check the tools the server shells out to
+        run: |
+          docker run --rm rip-review:ci sh -euxc '
+            node --version
+            beet version
+            ffprobe -version | head -n1
+            ffmpeg -version | head -n1
+            fpcalc -version
+            rsync --version | head -n1
+            findmnt --version
+          '
+
+      - name: Start the app and load the login page
+        run: |
+          docker run -d --name rip-review -p 3000:3000 \
+            -e APP_PASSWORD=ci -e REQUIRE_NETWORK_MOUNT=false rip-review:ci
+          for _ in $(seq 30); do
+            curl -fs http://localhost:3000/login -o login.html && break
+            sleep 1
+          done
+          if ! grep -q 'Sign in' login.html 2>/dev/null; then
+            echo "::error::The app did not serve its login page within 30 seconds; see the container logs below."
+            exit 1
+          fi
+          echo "The app started and served /login."
+
+      - name: Container logs
+        if: always()
+        run: docker logs rip-review 2>&1 || true
+
   publish:
-    needs: test
+    needs: [test, image]
     if: github.event_name == 'push'
     runs-on: ubuntu-latest
     permissions:
@@ -44,6 +100,7 @@ jobs:
       packages: write
     steps:
       - uses: actions/checkout@v4
+      - uses: docker/setup-buildx-action@v3
 
       - uses: docker/login-action@v3
         with:
@@ -65,6 +122,7 @@ jobs:
             type=semver,pattern={{version}}
             type=sha,format=long,prefix=
 
+      # Reuses the layers the image job just built and checked, so this is mostly an upload.
       - uses: docker/build-push-action@v6
         with:
           context: .
@@ -72,3 +130,4 @@ jobs:
           build-args: BEETS_VERSION=${{ env.BEETS_VERSION }}
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
+          cache-from: type=gha
