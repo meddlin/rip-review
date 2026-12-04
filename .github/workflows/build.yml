@@ -2,11 +2,14 @@
 #   unit-tests - the unit tests (npm test)
 #   typecheck  - npm build and type check
 #   image      - builds the Docker image and checks that it starts and serves the login page
+#   pinned-actions - fails if a workflow uses an action by a tag or branch instead of a commit SHA
 # On main and on version tags (v1.2.3) it then publishes the image to GitHub Container Registry:
 #   main   -> ghcr.io/<owner>/rip-review:latest and :<commit sha>
 #   v1.2.3 -> ghcr.io/<owner>/rip-review:1.2.3 and :<commit sha>
 # The homelab ripping-vm playbook pulls the tag set in its rip_review_version variable.
-# Dependabot (.github/dependabot.yml) opens PRs when the actions below have newer versions.
+# Every action is pinned to a full commit SHA, with the release it came from in a trailing comment,
+# because tags can be moved to different code. Dependabot (.github/dependabot.yml) opens PRs when
+# the actions have newer versions, and updates the SHA and the comment together.
 name: build-and-push
 
 on:
@@ -34,8 +37,8 @@ jobs:
     name: Unit tests
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: 24
           cache: npm
@@ -47,8 +50,8 @@ jobs:
     name: Build and type check
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: 24
           cache: npm
@@ -60,13 +63,13 @@ jobs:
   image:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: docker/setup-buildx-action@v3
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3.12.0
 
       # Layers are cached in GitHub Actions' cache, so the slow apt and beets layers are
       # rebuilt only when the Dockerfile or BEETS_VERSION changes.
       - name: Build image
-        uses: docker/build-push-action@v6
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6.19.2
         with:
           context: .
           load: true
@@ -105,18 +108,27 @@ jobs:
         if: always()
         run: docker logs rip-review 2>&1 || true
 
+  pinned-actions:
+    name: Actions pinned to commit SHAs
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - run: bash .github/scripts/check-pinned-actions.sh
+
   publish:
-    needs: [unit-tests, typecheck, image]
+    needs: [unit-tests, typecheck, image, pinned-actions]
     if: github.event_name == 'push'
     runs-on: ubuntu-latest
     permissions:
       contents: read
       packages: write
     steps:
-      - uses: actions/checkout@v4
-      - uses: docker/setup-buildx-action@v3
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3.12.0
 
-      - uses: docker/login-action@v3
+      - uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3.7.0
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
@@ -128,7 +140,7 @@ jobs:
 
       - name: Image tags
         id: meta
-        uses: docker/metadata-action@v5
+        uses: docker/metadata-action@c299e40c65443455700f0fdfc63efafe5b349051 # v5.10.0
         with:
           images: ${{ env.IMAGE }}
           tags: |
@@ -137,7 +149,7 @@ jobs:
             type=sha,format=long,prefix=
 
       # Reuses the layers the image job just built and checked, so this is mostly an upload.
-      - uses: docker/build-push-action@v6
+      - uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6.19.2
         with:
           context: .
           push: true
