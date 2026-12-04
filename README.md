@@ -38,7 +38,13 @@ Settings are environment variables; see `src/server/config.ts` (the role writes 
 
 ## Release
 
-GitHub Actions ([`.github/workflows/build.yml`](.github/workflows/build.yml)) runs two checks on every push and pull request, **Unit tests** (`npm test`) and **Build and type check**, then, once both pass, publishes the image to `ghcr.io/meddlin/rip-review`:
+GitHub Actions ([`.github/workflows/build.yml`](.github/workflows/build.yml)) runs three checks on every push and pull request:
+
+- `Unit tests`: `npm test`
+- `Build and type check`: the build (which generates the route tree) and `tsc`
+- `image`: builds the Docker image, checks that beets, ffmpeg, fpcalc, rsync and findmnt run in it, and starts the app to make sure it serves the login page
+
+Pull requests stop there; nothing is published. When all three pass on a push to `main` or a version tag, the workflow publishes the image to `ghcr.io/meddlin/rip-review`:
 
 - every push to `main`: tags `latest` and the commit SHA
 - a version tag (`git tag v0.2.0 && git push --tags`): tags `0.2.0` and the commit SHA
