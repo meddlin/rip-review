@@ -1,12 +1,12 @@
 # rip-review: TanStack Start app + the tools it drives (beets, ffmpeg, rsync).
-FROM node:24-trixie-slim AS build
+FROM node:26-trixie-slim AS build
 WORKDIR /app
 COPY package.json package-lock.json ./
 RUN npm ci
 COPY . .
 RUN npm run build
 
-FROM node:24-trixie-slim
+FROM node:26-trixie-slim
 ARG BEETS_VERSION=2.8.0
 LABEL rip-review.beets-version=$BEETS_VERSION
 RUN apt-get update \
