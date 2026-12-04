@@ -11,7 +11,7 @@ Web app for reviewing rips from [ARM](https://github.com/automatic-ripping-machi
 
 - `src/routes/`: pages (`/` queue, `/video/$id`, `/music/$id`, `/library`, `/rejected`, `/login`) and `/api/thumb` (JPEG frames for thumbnails).
 - `src/server/fns.ts`: every server function the pages call. Each one requires a session (`auth.ts`).
-- `src/server/`: staging scan, NAS library and safe file moves (`library.ts`), ARM job list and database (`arm.ts`, `armdb.ts`), TMDb, MusicBrainz, TheDiscDB (`discdb.ts`), beets, background task queue, sqlite save history.
+- `src/server/`: staging scan, NAS library and safe file moves (`library.ts`, including sorting out a library movie folder in place), review ids for staging rips and library folders (`sources.ts`), ARM job list and database (`arm.ts`, `armdb.ts`), TMDb, MusicBrainz, TheDiscDB (`discdb.ts`), beets, background task queue, sqlite save history.
 - `src/lib/discdb.ts`: matches a rip's titles to a TheDiscDB disc (by length, using MakeMKV's title order to tell same-length titles apart) and turns the match into roles, names, Jellyfin extras folders and episode numbers. Tested against real TheDiscDB data in `test/fixtures/`.
 - `bin/review-rips`: the terminal fallback (Python, stdlib only), copied into the image. Same settings as the app.
 - `deploy/`: compose file, settings template and beets config for running it.

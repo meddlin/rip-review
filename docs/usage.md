@@ -43,6 +43,7 @@ ARM keeps every title of at least its `MINLENGTH` (about 2 minutes is a good val
 ## Library: fixing things later
 
 - **Movies:** change the title, year or TMDb id; the folder and main file are renamed.
+- **Movies saved as they were ripped** (folders full of `title_t00.mkv`-style files, marked **unsorted titles**): click **Review titles**. It opens the same review page as a new rip, with TMDb, TheDiscDB, thumbnails and a role for each title, but for the folder already on the NAS. **Rename on NAS** renames and sorts the files in place (main feature, `featurettes/`, `trailers/`…) and renames the folder; nothing is copied or overwritten, and artwork and other files in the folder stay with it. Titles marked **Not wanted** move to Rejected, where **Restore** sends them to the review queue. No need to re-rip.
 - **TV:** rename a show, or change episode numbers and names in a season (swaps are handled safely).
 - **Music:** edit album artist, album, year or genre; re-match an album to a different MusicBrainz release; or rebuild its MP3 copy. The FLACs are re-tagged, folders renamed, and the MP3 copy rebuilt to match.
 

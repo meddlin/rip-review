@@ -2,8 +2,9 @@
 import { promises as fs } from 'node:fs'
 import path from 'node:path'
 import { parseEpisode, parseFolderName, parseRsyncProgress, VIDEO_EXT, type LibraryEntry } from '../lib/media'
+import type { VideoPlan } from '../lib/plan'
 import { config } from './config'
-import { assertInside, naturalCompare, run, runStreaming } from './util'
+import { assertInside, exists, naturalCompare, removeEmptyDirs, run, runStreaming } from './util'
 
 export type MovieEntry = LibraryEntry & { files: string[] }
 export type ShowEntry = LibraryEntry & { seasons: { season: number; folder: string; episodes: { file: string; episode: number }[] }[] }
@@ -135,4 +136,74 @@ export async function renameInLibrary(root: string, from: string, to: string) {
   }
   await fs.mkdir(path.dirname(to), { recursive: true })
   await fs.rename(from, to)
+}
+
+// ---- Sorting out a movie folder that is already in the library, in place ----
+
+type InPlace = { src: string; root: string; plan: VideoPlan }
+
+/** A movie folder whose name changes is renamed as a whole (keeping artwork and .nfo files), when the new name is free. */
+async function inPlaceLayout({ src, root, plan }: InPlace) {
+  const dest = path.join(root, plan.folder)
+  const renameFolder = path.resolve(path.dirname(src)) === path.resolve(root) && path.resolve(dest) !== path.resolve(src) && !(await exists(dest))
+  const work = renameFolder ? dest : src
+  const moves = plan.moves
+    .map((m) => ({ dest: m.dest, from: path.join(work, m.rel), to: path.join(root, m.dest) }))
+    .filter((m) => path.resolve(m.from) !== path.resolve(m.to))
+  return { dest, renameFolder, work, moves }
+}
+
+/** Destinations (relative to root) that already hold a file this plan does not move away. */
+export async function inPlaceConflicts(input: InPlace) {
+  const { renameFolder, moves } = await inPlaceLayout(input)
+  if (renameFolder) return [] // the new folder doesn't exist yet
+  const leaving = new Set(moves.map((m) => path.resolve(m.from)))
+  const out: string[] = []
+  for (const m of moves) if (!leaving.has(path.resolve(m.to)) && (await exists(m.to))) out.push(m.dest)
+  return out
+}
+
+/** Rename a library folder's files to match a review plan. Never overwrites a file that stays. */
+export async function reorganizeInPlace(input: InPlace, onMessage: (msg: string) => void = () => {}) {
+  try {
+    return await reorganize(input, onMessage)
+  } catch (e) {
+    if (isStale(e)) throw new Error(staleMessage(shareOf(input.src)))
+    throw e
+  }
+}
+
+async function reorganize(input: InPlace, onMessage: (msg: string) => void) {
+  const conflicts = await inPlaceConflicts(input)
+  if (conflicts.length) throw new Error(`Already on the NAS: ${conflicts.join(', ')}`)
+  const { dest, renameFolder, work, moves } = await inPlaceLayout(input)
+  for (const m of moves) assertInside(input.root, m.to)
+  if (renameFolder) await renameInLibrary(input.root, input.src, dest)
+  // A file whose new name is another file's old name goes through a temporary name first
+  const sources = new Set(moves.map((m) => path.resolve(m.from)))
+  const stamp = Date.now()
+  const staged = []
+  for (const [i, m] of moves.entries()) {
+    if (!sources.has(path.resolve(m.to))) {
+      staged.push(m)
+      continue
+    }
+    const tmp = path.join(path.dirname(m.from), `.rip-review-${stamp}-${i}${path.extname(m.from)}`)
+    await fs.rename(m.from, tmp)
+    staged.push({ ...m, from: tmp })
+  }
+  for (const m of staged) {
+    onMessage(`Renaming to ${m.dest}`)
+    if (await exists(m.to)) throw new Error(`${m.dest} already exists.`)
+    await fs.mkdir(path.dirname(m.to), { recursive: true })
+    try {
+      await fs.rename(m.from, m.to)
+    } catch (e: any) {
+      if (e.code !== 'EXDEV') throw e
+      await moveFile(m.from, m.to, () => {}) // e.g. a movie folder re-filed as TV on another share
+    }
+  }
+  await removeEmptyDirs(work)
+  if (path.resolve(work) !== path.resolve(dest)) await fs.rmdir(work).catch(() => {})
+  return { folder: dest }
 }

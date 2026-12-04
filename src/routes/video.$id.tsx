@@ -88,6 +88,8 @@ function VideoReview() {
   const rip = Route.useLoaderData()
   const { session } = Route.useRouteContext()
   const router = useRouter()
+  const fromLibrary = rip.origin === 'library'
+  const done = () => (fromLibrary ? router.navigate({ to: '/library', search: { tab: 'movies', q: '' } }) : router.navigate({ to: '/' }))
 
   const [type, setType] = useState<'movie' | 'tv'>(rip.type)
   const [title, setTitle] = useState(rip.title)
@@ -119,7 +121,7 @@ function VideoReview() {
   // Duplicates, and where a TV show already is on the NAS
   const targetKey = useDebounced(JSON.stringify({ type, title, year, tmdbId, season }))
   const target = useAsync(
-    () => checkVideoTarget({ data: { type, title, year, tmdbId, label: rip.label, season } }),
+    () => checkVideoTarget({ data: { type, title, year, tmdbId, label: rip.label, season, exclude: fromLibrary ? rip.name : null } }),
     targetKey,
   )
   const nextEp = target.data?.nextEpisode ?? 1
@@ -237,7 +239,7 @@ function VideoReview() {
     setError('')
     try {
       await saveVideo({ data: input })
-      await router.navigate({ to: '/' })
+      await done()
     } catch (e) {
       setError(errorText(e))
       setBusy('')
@@ -266,10 +268,16 @@ function VideoReview() {
   return (
     <>
       <h1>{rip.name}</h1>
-      <p className="muted">
-        {rip.kind === 'unidentified' ? 'ARM could not identify this disc.' : `ARM filed this as ${rip.kind}.`} Disc label: {rip.label || 'unknown'}
-        {rip.imdbId && ` · IMDb ${rip.imdbId}`}
-      </p>
+      {fromLibrary ? (
+        <p className="muted">
+          Already in the library at movies/{rip.name}. Saving renames and sorts these files on the NAS (nothing is copied or overwritten); titles marked "Not wanted" move to Rejected.
+        </p>
+      ) : (
+        <p className="muted">
+          {rip.kind === 'unidentified' ? 'ARM could not identify this disc.' : `ARM filed this as ${rip.kind}.`} Disc label: {rip.label || 'unknown'}
+          {rip.imdbId && ` · IMDb ${rip.imdbId}`}
+        </p>
+      )}
 
       {(dupes.length > 0 || history.length > 0) && (
         <div className="banner warn">
@@ -576,13 +584,15 @@ function VideoReview() {
         {dupeUnresolved && <div className="muted">This looks like a movie you already have: reject it, add a version label, or confirm it's a different movie (above).</div>}
         <div className="row">
           <button className="primary" disabled={!canSave} onClick={save}>
-            {busy === 'save' ? 'Saving…' : 'Save to NAS'}
+            {busy === 'save' ? 'Saving…' : fromLibrary ? 'Rename on NAS' : 'Save to NAS'}
           </button>
-          <button className="danger" disabled={!!busy} onClick={reject}>
-            Reject rip
-          </button>
-          <button disabled={!!busy} onClick={() => router.navigate({ to: '/' })}>
-            Skip for now
+          {!fromLibrary && (
+            <button className="danger" disabled={!!busy} onClick={reject}>
+              Reject rip
+            </button>
+          )}
+          <button disabled={!!busy} onClick={() => done()}>
+            {fromLibrary ? 'Cancel' : 'Skip for now'}
           </button>
         </div>
       </section>
