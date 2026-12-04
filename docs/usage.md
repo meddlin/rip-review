@@ -7,6 +7,7 @@ Screenshots of every page: [`screenshots/`](screenshots/). Setup: [deploy.md](de
 ## Queue
 
 - **Ripping now:** what ARM is working on. If the disc looks like something you already have (same title on the NAS, or the same disc label saved before), it's flagged with a link to the job in ARM so you can abandon it before it finishes.
+- **In ARM's working folders:** shown when ARM's `raw` or `transcode` folder has anything in it. A rip that was abandoned or failed partway leaves its files there for good (and keeps ARM looking busy); **Delete** removes one permanently, after you confirm. Deleting is off while ARM is still writing anything in those folders, so a rip or transcode in progress can't be broken.
 - **Waiting for review:** movie, TV, unidentified and music rips. Click one to review it.
 - Copies to the NAS and music imports run in the background; progress shows in the bottom-right corner.
 
@@ -144,6 +145,7 @@ sudo docker exec -it rip-review review-rips sync
 | "is not a mounted NAS share" | The NAS was down when the host booted. On the host, run `sudo mount -a`. rip-review sees the share without a restart |
 | Nothing appears in the queue | Rips appear 10 minutes after ARM stops writing them. Check ARM stages them in `/home/arm/media/completed` and `/home/arm/music` (see [deploy.md](deploy.md#what-the-host-needs)) |
 | Saving fails with "permission denied" | UID 1001 can't write to that NAS share, or something under `/home/arm` isn't owned by `arm` |
+| An abandoned rip left files on the VM | Delete them on the Queue page under **In ARM's working folders** |
 | A disc rips as UNIDENTIFIED | Normal for some discs. Set the title during review |
 | "MusicBrainz is busy (rate limited)" | MusicBrainz allows about one request per second. Wait a minute and search again |
 | beets finds no good match (terminal) | Use `E` to search by name, or `I` with the release URL from musicbrainz.org |

@@ -130,3 +130,70 @@ export async function armBusyOnDisk() {
   for (const d of config.busyDirs) if ((await walkFiles(d)).length) return true
   return false
 }
+
+// ------------------------------------------------- ARM's working folders --
+// ARM rips into raw/ (and transcodes into transcode/) before moving the result to completed/.
+// A rip abandoned partway leaves its files there for good; these let the user delete them.
+
+export type WorkItem = {
+  id: string // base64url of the item's full path
+  area: string // the working folder's name, e.g. "raw"
+  name: string
+  path: string
+  size: number
+  modified: number
+  settled: boolean
+}
+
+/** Everything in ARM's working folders that holds at least one file, one entry per top-level item. */
+export async function listWorkItems(): Promise<WorkItem[]> {
+  const out: WorkItem[] = []
+  for (const dir of config.busyDirs) {
+    let entries: import('node:fs').Dirent[] = []
+    try {
+      entries = await fs.readdir(dir, { withFileTypes: true })
+    } catch {
+      continue
+    }
+    for (const e of entries.sort((a, b) => naturalCompare(a.name, b.name))) {
+      const p = path.join(dir, e.name)
+      let size: number
+      if (e.isDirectory()) {
+        if (!(await walkFiles(p)).length) continue // empty folders don't make ARM look busy
+        size = await dirSize(p)
+      } else if (e.isFile()) {
+        size = (await fs.stat(p).catch(() => null))?.size ?? 0
+      } else continue
+      const modified = await newestMtime(p)
+      out.push({ id: toId(p), area: path.basename(dir), name: e.name, path: p, size, modified, settled: isSettled(modified) })
+    }
+  }
+  return out
+}
+
+/** Decode a work item id, accepting only a direct child of one of ARM's working folders. */
+export function workItemPath(id: string): string {
+  const full = path.resolve(Buffer.from(id, 'base64url').toString('utf8'))
+  const parent = path.dirname(full)
+  if (!config.busyDirs.some((d) => path.resolve(d) === parent) || ['', '.', '..'].includes(path.basename(full))) {
+    throw new Error('Not in ARM\'s working folders')
+  }
+  return full
+}
+
+/**
+ * Permanently delete a leftover from ARM's working folders. Refused while anything there is
+ * still changing: ARM may be ripping, or transcoding from the very files being deleted.
+ */
+export async function deleteWorkItem(id: string) {
+  const target = workItemPath(id)
+  const items = await listWorkItems()
+  const item = items.find((i) => i.path === target)
+  if (!item) throw new Error(`${target} is no longer in ARM's working folders.`)
+  const writing = items.filter((i) => !i.settled)
+  if (writing.length) {
+    throw new Error(`ARM is still writing ${writing.map((i) => `${i.area}/${i.name}`).join(', ')}. Try again once it has been unchanged for ${config.settleMinutes} minutes.`)
+  }
+  await fs.rm(target, { recursive: true, force: true })
+  return { deleted: target }
+}
