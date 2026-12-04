@@ -88,6 +88,7 @@ jobs:
             fpcalc -version
             rsync --version | head -n1
             findmnt --version
+            review-rips status
           '
 
       - name: Start the app and load the login page

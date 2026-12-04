@@ -1,0 +1,83 @@
+# beets config for rip-review (the web app and the review-rips command in the same container).
+# The image ships this file as /etc/beets/config.yaml (BEETSDIR=/etc/beets), and compose.yaml
+# mounts this folder over it, so edits here apply after: docker compose up -d --force-recreate
+#
+# Flow
+#   /home/arm/music (FLAC rips from ARM, staging)
+#     -> you pick the MusicBrainz release in rip-review (or answer beets in review-rips)
+#     -> FLAC moved to /mnt/nas/music-flac   (permanent copy, NOT scanned by Navidrome)
+#     -> MP3 copy written to /mnt/nas/music  (Navidrome reads this)
+#
+# If you change MUSIC_FLAC_DIR or MUSIC_MP3_DIR in .env, change `directory` and `convert.dest`
+# below to match.
+
+directory: /mnt/nas/music-flac
+# The library database and beets' state stay on the host's local disk (under /home/arm, which
+# is mounted at the same path): SQLite on a network share is fragile.
+library: /home/arm/.config/beets/library.db
+statefile: /home/arm/.config/beets/state.pickle
+
+# Hidden files and abcde's in-progress temp folders
+ignore: [".*", "*~", "abcde.*", "lost+found"]
+
+import:
+  move: yes               # staging -> FLAC library
+  write: yes              # write tags into the files
+  timid: yes              # always show the match and ask, even when beets is confident
+  duplicate_action: ask   # album already in the library: ask what to do
+  log: /home/arm/.config/beets/import.log
+
+match:
+  preferred:
+    media: ['CD']         # these are CD rips, so prefer CD releases over vinyl/digital
+    original_year: yes
+
+# beets 2.x: MusicBrainz is a plugin. Listing plugins without it turns MusicBrainz matching off.
+plugins: musicbrainz fetchart embedart lastgenre chroma scrub inline convert
+
+# --- File and folder naming (applies to BOTH libraries) ---
+album_fields:
+  multidisc: 1 if disctotal > 1 else 0
+  yearsuffix: '" (%04d)" % year if year else ""'   # " (1991)", or nothing when the year is unknown
+
+paths:
+  default: $albumartist/$album%aunique{}$yearsuffix/%if{$multidisc,Disc $disc/}$track $title
+  comp: Compilations/$album%aunique{}$yearsuffix/%if{$multidisc,Disc $disc/}$track $artist - $title
+  singleton: Non-Album/$artist/$title
+
+# --- Cover art: fetch, save cover.jpg next to the FLACs, embed in the files ---
+fetchart:
+  auto: yes
+  minwidth: 500
+  maxwidth: 1200
+embedart:
+  auto: yes
+
+# --- One genre per album from Last.fm tags ---
+lastgenre:
+  auto: yes
+  count: 1
+  source: album
+
+# --- Acoustic fingerprinting for discs MusicBrainz can't identify by track layout ---
+chroma:
+  auto: yes
+
+# --- MP3 copy for Navidrome ---
+# The copy is made AFTER import (rip-review and review-rips run: beet convert -y -a).
+# That skips albums whose MP3s already exist, and runs once cover art has been fetched.
+# Don't use 'auto: yes' here: it would replace the library's FLACs with MP3s.
+# ('auto_keep' converts before cover art is fetched, so the MP3s would have no art.)
+convert:
+  dest: /mnt/nas/music
+  format: mp3
+  embed: yes                      # embed cover art in the MP3s
+  copy_album_art: yes             # and put cover.jpg next to them
+  never_convert_lossy_files: yes  # copy lossy files as-is instead of re-encoding them
+  formats:
+    mp3:
+      # LAME VBR quality 0 (V0, ~245 kbps; 2 = V2, ~190 kbps). -vn drops the FLAC's picture
+      # stream; beets re-embeds the art. To change it for existing albums, delete the MP3
+      # library's contents and run: docker exec rip-review review-rips sync
+      command: ffmpeg -i $source -y -vn -codec:a libmp3lame -q:a 0 -map_metadata 0 -id3v2_version 3 $dest
+      extension: mp3

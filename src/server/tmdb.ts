@@ -7,7 +7,7 @@ export type TmdbEpisode = { number: number; name: string; runtime: number | null
 const IMG = 'https://image.tmdb.org/t/p/w185'
 
 async function get(pathAndQuery: string) {
-  if (!config.tmdbKey) throw new Error('No TMDb API key configured (vault_tmdb_api_key).')
+  if (!config.tmdbKey) throw new Error('No TMDb API key configured (TMDB_API_KEY in .env).')
   const url = new URL(`https://api.themoviedb.org/3${pathAndQuery}`)
   const headers: Record<string, string> = { accept: 'application/json' }
   // v4 "read access tokens" are long JWTs; v3 keys are 32 hex characters.

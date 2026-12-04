@@ -1,0 +1,151 @@
+# Using rip-review
+
+Insert discs as usual; ARM rips each one and ejects it. Then open `http://<host>:8090`. Rips only appear once nothing in them has changed for 10 minutes, so a disc that's still being written is never offered for review. Nothing reaches the NAS until you approve it, and nothing on the NAS is ever overwritten.
+
+Screenshots of every page: [`screenshots/`](screenshots/). Setup: [deploy.md](deploy.md).
+
+## Queue
+
+- **Ripping now:** what ARM is working on. If the disc looks like something you already have (same title on the NAS, or the same disc label saved before), it's flagged with a link to the job in ARM so you can abandon it before it finishes.
+- **Waiting for review:** movie, TV, unidentified and music rips. Click one to review it.
+- Copies to the NAS and music imports run in the background; progress shows in the bottom-right corner.
+
+## Movies and TV
+
+- **TheDiscDB fills in the details.** As soon as the rip has a title, rip-review looks the disc up on [TheDiscDB](https://thediscdb.com), a community catalogue of individual discs. It matches your rip's titles to a catalogued disc by length and by their order on the disc, and when the match is clear it fills in:
+  - which title is the main feature,
+  - each bonus feature's **name** and Jellyfin folder (`featurettes/`, `deleted scenes/`, `trailers/`, `interviews/`…),
+  - for TV, each title's **season, episode number and name**, even when the disc's order isn't episode order,
+  - which titles are "Play All" or a second version of an episode (for example "No Intro"), which are set aside,
+  - the TMDb id.
+
+  Each title shows what TheDiscDB said about it. A menu lists other close matches (another edition or disc) with **Apply** and **Clear**. Titles TheDiscDB doesn't name (often logos or menus) keep ARM's file name; type a name if you want one. If your edition isn't catalogued, everything works as before, and you can add the disc at thediscdb.com.
+- **Identify it:** search TMDb and click the right result. This fills in the title, year and TMDb id (the folder gets `[tmdbid-…]` so Jellyfin matches it exactly). Or type the title and year yourself.
+- **Check each title** using its three thumbnails, length and size, and say what it is: main feature, bonus feature (with the Jellyfin folder: `featurettes/`, `deleted scenes/`, `trailers/`…), episode, "play all", or not wanted. The **Name** column sets a bonus feature's file name (Jellyfin shows it as the title) or an episode's name.
+- **TV:** pick the season. Without a TheDiscDB match, numbering continues from what's already on the NAS and episode names come from TMDb. Type an episode number directly, or use ↑/↓ to swap neighbours.
+- **Duplicates:** if the movie is already on the NAS, saving is blocked until you choose: reject the rip, give it a **version label** (e.g. `4K`; it's saved next to the existing copy as `Heat (1995) - 4K.mkv` and Jellyfin offers both), or confirm it's a different movie with the same title.
+- **Will be saved as** shows every file's destination before anything is copied.
+- **Reject** moves the rip to the Rejected page; nothing is deleted.
+
+ARM keeps every title of at least its `MINLENGTH` (about 2 minutes is a good value), so bonus features reach the review. ARM's own default of 10 minutes skips most trailers, featurettes and deleted scenes.
+
+**Fixing titles before ripping (optional):** ARM can wait after identifying a movie disc (its manual-wait setting). During that time you can correct the title in the ARM web UI, which saves an edit later.
+
+## Music
+
+- rip-review searches MusicBrainz using the rip's tags. Releases with the same number of tracks as your CD are listed first, with cover art, country, label, catalog number and barcode, so you can match the exact edition against the case.
+- Selecting a release shows the rip's tracks next to the release's, highlighting lengths that don't match.
+- Paste a musicbrainz.org release URL to use a specific release, or **Use the rip's own tags** to keep what abcde wrote.
+- **Import** tags the files, fetches cover art and a genre, files the FLACs and builds the MP3 copy.
+- **Hard album?** Click **Open in Picard** (if you run Picard; see [deploy.md](deploy.md#picard-optional)), match and save it there (the staging folder is `/storage`), then **Re-read tags**: rip-review sees the release Picard chose and selects it.
+
+## Library: fixing things later
+
+- **Movies:** change the title, year or TMDb id; the folder and main file are renamed.
+- **TV:** rename a show, or change episode numbers and names in a season (swaps are handled safely).
+- **Music:** edit album artist, album, year or genre; re-match an album to a different MusicBrainz release; or rebuild its MP3 copy. The FLACs are re-tagged, folders renamed, and the MP3 copy rebuilt to match.
+
+## Rejected
+
+Rejected rips and leftovers (such as "play all" titles) wait here. **Restore** puts one back in the review queue; **Delete** removes it permanently after you confirm.
+
+## Reviewing in the terminal
+
+If the web app's page won't load, or you're already in an SSH session, `review-rips` does the same review with text prompts. It runs inside the rip-review container, so it uses the same settings and the same beets library:
+
+```bash
+sudo docker exec -it rip-review review-rips
+```
+
+| Command | What it does |
+|---|---|
+| `review-rips` | Shows what's waiting, then reviews music, then movies/TV |
+| `review-rips status` | Only shows what's waiting and whether ARM is busy |
+| `review-rips music` | Reviews CD rips with beets |
+| `review-rips movies` | Reviews movie and TV rips |
+| `review-rips sync` | Makes MP3 copies of any FLAC album that doesn't have one |
+
+Like the web app, `review-rips` only shows rips that have been untouched for 10 minutes.
+
+### Music
+
+beets looks up each album on MusicBrainz and shows the best matches with a confidence score. Common answers:
+
+| Key | Meaning |
+|---|---|
+| `A` | Apply the match shown |
+| `1`–`5` | Pick a numbered candidate |
+| `M` | Show more candidates |
+| `I` | Paste a MusicBrainz release ID or URL (best for picking the exact edition) |
+| `E` | Search by artist and album name |
+| `U` | Use as-is: keep the tags from the rip |
+| `S` | Skip: the album stays in staging for later |
+
+Approved albums are tagged, given cover art and a genre, and moved to the FLAC library. Then `review-rips` makes the MP3 copy (with cover art) for Navidrome.
+
+**Picking the right edition:** compare the track count, release year and barcode with the CD case. If none of the candidates match, find the release on musicbrainz.org and paste its URL with `I`.
+
+### Movies and TV
+
+For each rip you see the folder ARM created, the files with their size and length, and where it will be saved:
+
+- **a** accept: for a movie, save it to the NAS as `movies/Title (Year)/Title (Year).mkv`, with bonus features in `extras/`. For TV, go on to episode numbering (below).
+- **e** edit: fix the title or year. The folder and main file are renamed to match.
+- **t** toggle: switch between movie and TV.
+- **s** skip: leave it in staging for later.
+- **r** reject: move it to the rejected folder (`/home/arm/media/rejected/`). Nothing is deleted.
+
+Discs ARM couldn't identify show as **UNIDENTIFIED** and need a title before they can be saved.
+
+For a movie, the largest title is the feature and everything else is saved to `extras/`, which Jellyfin and Emby show as extras. Plex expects folders such as `Featurettes/` or `Behind The Scenes/` instead; rename `extras/` on the NAS if you use Plex. (The web app files bonus features by type instead.)
+
+### TV shows
+
+Example: a season of *Avatar: The Last Airbender* spread over several discs.
+
+1. Rip each disc as usual. ARM looks up the disc label, which often fails for TV (it may show as UNIDENTIFIED) or matches the wrong thing, such as the 2009 *Avatar* movie. That's fine; you fix it in review.
+2. In `review-rips movies`, for each disc: press **e** to set the show's title and first-air year (`Avatar The Last Airbender`, `2005`), press **t** until it says TV, then **a**.
+3. Enter the season number. `review-rips` measures every title and shows a table:
+
+   ```
+     #  title              length  saved as
+     0  title_t00.mkv      22m00s  Avatar The Last Airbender - S01E01.mkv
+     1  title_t01.mkv      21m30s  Avatar The Last Airbender - S01E02.mkv
+     2  title_t02.mkv      22m15s  Avatar The Last Airbender - S01E03.mkv
+     3  title_t03.mkv      21m50s  Avatar The Last Airbender - S01E04.mkv
+     4  title_t04.mkv       1h27m  (PLAY ALL? not saved; moved to rejected)
+     5  title_t05.mkv       3m00s  extras/
+   ```
+
+   - Titles much longer than the typical one are treated as **"play all"** titles (all episodes joined together) and set aside, not saved.
+   - Titles much shorter are treated as **bonus features** and go to the show's `extras/` folder.
+   - **Numbering continues across discs:** if Season 1 already has E01–E04 on the NAS, the next disc starts at E05.
+4. **Check the order** against the episode list on the disc case or the show's wiki. Disc order is usually episode order, but not always. To fix it, press **e** and type the `#` numbers in episode order (for example `1 2 0 3`); titles you leave out become extras. Press **n** to change the season or first episode number.
+5. Press **a**. Episodes are saved as `tv/Show (Year)/Season 01/Show - S01E01.mkv`, the format Jellyfin, Plex and Emby all match. Anything set aside goes to the rejected folder.
+
+Specials (double-length finales, recap episodes) may be flagged as "play all" or extras. Use **e** to include them as episodes.
+
+## Music maintenance
+
+**Fix an album's tags after it was imported:** use the Library page (Music tab). From the terminal instead: re-tag it in the FLAC library, delete its folder from the MP3 library, then rebuild the MP3s:
+
+```bash
+sudo docker exec -it rip-review beet import -L "album:Album Name"
+sudo docker exec -it rip-review review-rips sync
+```
+
+**Change MP3 quality:** change `-q:a` in `beets/config.yaml` (0 = V0, ~245 kbps; 2 = V2, ~190 kbps), recreate the container (`docker compose up -d --force-recreate`), delete the MP3 library's contents, and run `review-rips sync`.
+
+## Troubleshooting
+
+| Problem | Fix |
+|---|---|
+| rip-review isn't reachable on port 8090 | `sudo docker compose ps` and `sudo docker compose logs rip-review` in the deploy folder |
+| "is not a mounted NAS share" | The NAS was down when the host booted. On the host, run `sudo mount -a`. rip-review sees the share without a restart |
+| Nothing appears in the queue | Rips appear 10 minutes after ARM stops writing them. Check ARM stages them in `/home/arm/media/completed` and `/home/arm/music` (see [deploy.md](deploy.md#what-the-host-needs)) |
+| Saving fails with "permission denied" | UID 1001 can't write to that NAS share, or something under `/home/arm` isn't owned by `arm` |
+| A disc rips as UNIDENTIFIED | Normal for some discs. Set the title during review |
+| "MusicBrainz is busy (rate limited)" | MusicBrainz allows about one request per second. Wait a minute and search again |
+| beets finds no good match (terminal) | Use `E` to search by name, or `I` with the release URL from musicbrainz.org |
+| TMDb search says no API key | Set `TMDB_API_KEY` in `.env`, then `sudo docker compose up -d` |
+| Music comes out as `.ogg` | ARM's `abcde.conf` lost `OUTPUTTYPE=flac`, for example if you saved settings in the ARM web UI |

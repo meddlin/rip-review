@@ -1,0 +1,565 @@
+#!/usr/bin/env python3
+"""review-rips: approve finished rips before they are saved to the NAS.
+
+  review-rips            show what is waiting, then review everything
+  review-rips status     only show what is waiting
+  review-rips music      review CD rips with beets (MusicBrainz match, tags, art, MP3 copy)
+  review-rips movies     review movie/TV rips (confirm or fix the title and year,
+                         number TV episodes as S01E01, keep bonus features as extras)
+  review-rips sync       make MP3 copies of any FLAC album that doesn't have them yet
+
+Rips stay in staging on the VM until you approve them here. Nothing is deleted:
+rejected rips are moved to the 'rejected' folder for you to delete by hand.
+
+It runs inside the rip-review container, as the same user and with the same settings
+(environment variables) as the web app:  docker exec -it rip-review review-rips
+"""
+import os
+import re
+import shutil
+import subprocess
+import sys
+import time
+from datetime import datetime
+from pathlib import Path
+
+AUDIO_EXT = {".flac", ".mp3", ".ogg", ".m4a", ".wav", ".opus"}
+VIDEO_EXT = {".mkv", ".mp4", ".m4v", ".avi", ".ts"}
+ABCDE_LEFTOVERS = {".jpg", ".jpeg", ".png", ".m3u", ".log", ".cue", ".txt"}
+NETWORK_FS = {"nfs", "nfs4", "cifs", "smb3"}
+TITLE_YEAR = re.compile(r"^(?P<title>.*?)\s*\((?P<year>\d{4})\)$")
+BAD_CHARS = re.compile(r'[\\/:*?"<>|]')
+
+
+# ---------------------------------------------------------------- setup ----
+
+def load_config():
+    """Same environment variables (and defaults) as the web app; see deploy/.env.example."""
+    env = os.environ.get
+
+    def minutes():
+        try:
+            return float(env("SETTLE_MINUTES") or 10)
+        except ValueError:
+            return 10.0
+
+    return {
+        "music_staging": Path(env("MUSIC_STAGING") or "/home/arm/music"),
+        "completed": Path(env("COMPLETED_DIR") or "/home/arm/media/completed"),
+        "rejected": Path(env("REJECTED_DIR") or "/home/arm/media/rejected"),
+        "busy_dirs": [Path(p) for p in (env("BUSY_DIRS") or "/home/arm/media/raw /home/arm/media/transcode").split()],
+        "music_flac_dir": Path(env("MUSIC_FLAC_DIR") or "/mnt/nas/music-flac"),
+        "music_mp3_dir": Path(env("MUSIC_MP3_DIR") or "/mnt/nas/music"),
+        "movies_dir": Path(env("MOVIES_DIR") or "/mnt/nas/movies"),
+        "tv_dir": Path(env("TV_DIR") or "/mnt/nas/tv"),
+        "settle_minutes": minutes(),
+        "beet": env("BEET") or "beet",
+        "require_network_mount": (env("REQUIRE_NETWORK_MOUNT") or "true").lower() in ("1", "true", "yes", "on"),
+    }
+
+
+# -------------------------------------------------------------- helpers ----
+
+def newest_mtime(path: Path) -> float:
+    newest = path.stat().st_mtime
+    for root, _dirs, files in os.walk(path):
+        for name in files:
+            try:
+                newest = max(newest, (Path(root) / name).stat().st_mtime)
+            except FileNotFoundError:
+                pass  # file moved while we looked: something is still writing
+    return newest
+
+
+def is_settled(path: Path, cfg) -> bool:
+    return time.time() - newest_mtime(path) > cfg["settle_minutes"] * 60
+
+
+def human_size(n: float) -> str:
+    for unit in ("B", "KB", "MB", "GB", "TB"):
+        if n < 1024:
+            return f"{n:.1f} {unit}"
+        n /= 1024
+    return f"{n:.1f} PB"
+
+
+def dir_size(path: Path) -> int:
+    return sum(p.stat().st_size for p in path.rglob("*") if p.is_file())
+
+
+def seconds(path: Path):
+    """Video length in seconds, or None if ffprobe can't tell."""
+    try:
+        out = subprocess.run(
+            ["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", str(path)],
+            capture_output=True, text=True, timeout=30,
+        ).stdout.strip()
+        return float(out)
+    except (ValueError, OSError, subprocess.SubprocessError):
+        return None
+
+
+def fmt_length(secs) -> str:
+    if secs is None:
+        return "?"
+    secs = int(secs)
+    return f"{secs // 3600}h{secs % 3600 // 60:02d}m" if secs >= 3600 else f"{secs // 60}m{secs % 60:02d}s"
+
+
+def duration(path: Path) -> str:
+    return fmt_length(seconds(path))
+
+
+def natural_key(text: str):
+    return [int(t) if t.isdigit() else t.lower() for t in re.split(r"(\d+)", text)]
+
+
+def check_destinations(cfg, *dests: Path) -> bool:
+    """Refuse to write unless each destination is a mounted NAS share,
+    so a missing mount never fills the VM's own disk."""
+    if not cfg["require_network_mount"]:
+        return True
+    ok = True
+    for d in dests:
+        try:
+            os.listdir(d)
+            fstype = subprocess.run(
+                ["findmnt", "-n", "-o", "FSTYPE", "--target", str(d)],
+                capture_output=True, text=True,
+            ).stdout.strip().splitlines()[-1:]
+            fstype = fstype[0] if fstype else ""
+        except OSError as e:
+            fstype = f"unavailable ({e.strerror})"
+        if fstype not in NETWORK_FS:
+            print(f"  ! {d} is not a mounted NAS share (found: {fstype or 'local disk'}).")
+            print("    Check the NAS is up, then run on the host: sudo mount -a")
+            ok = False
+    return ok
+
+
+def ask(prompt: str, choices: str, default: str = "") -> str:
+    while True:
+        try:
+            answer = input(prompt).strip().lower() or default
+        except EOFError:
+            return "q"
+        if answer and answer[0] in choices:
+            return answer[0]
+        print(f"  Please type one of: {', '.join(choices)}")
+
+
+def ask_text(prompt: str, default: str = "") -> str:
+    try:
+        answer = input(f"{prompt} [{default}]: " if default else f"{prompt}: ").strip()
+    except EOFError:
+        return default
+    return answer or default
+
+
+def clean_name(text: str) -> str:
+    return re.sub(r"\s+", " ", BAD_CHARS.sub("", text)).strip()
+
+
+def remove_empty_dirs(root: Path, keep_root=True):
+    for dirpath, _dirs, _files in sorted(os.walk(root), key=lambda x: -len(x[0])):
+        p = Path(dirpath)
+        if keep_root and p == root:
+            continue
+        try:
+            p.rmdir()
+        except OSError:
+            pass
+
+
+def rsync_move(src: Path, dest: Path):
+    """Copy src/ into dest/ with progress, deleting each source file once copied."""
+    sys.stdout.flush()
+    dest.mkdir(parents=True, exist_ok=True)
+    subprocess.run(
+        ["rsync", "-rt", "--info=progress2", "--remove-source-files", f"{src}/", f"{dest}/"],
+        check=True,
+    )
+    remove_empty_dirs(src, keep_root=False)
+
+
+def reject(cfg, item: Path, kind: str):
+    stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
+    target = cfg["rejected"] / f"{kind}-{item.name}-{stamp}"
+    cfg["rejected"].mkdir(parents=True, exist_ok=True)
+    shutil.move(str(item), str(target))
+    print(f"  Moved to {target} (delete it by hand when you are sure).")
+
+
+# ---------------------------------------------------------------- music ----
+
+def find_albums(cfg):
+    """Folders in music staging that directly contain audio files."""
+    staging = cfg["music_staging"]
+    albums = []
+    if not staging.is_dir():
+        return albums
+    for dirpath, dirs, files in os.walk(staging):
+        dirs[:] = sorted(d for d in dirs if not d.startswith((".", "abcde.")))
+        if any(Path(f).suffix.lower() in AUDIO_EXT for f in files):
+            albums.append(Path(dirpath))
+    return albums
+
+
+def review_music(cfg):
+    albums = find_albums(cfg)
+    ready = [a for a in albums if is_settled(a, cfg)]
+    busy = len(albums) - len(ready)
+    print(f"\n== Music: {len(ready)} album(s) ready" + (f", {busy} still ripping" if busy else ""))
+    if not ready:
+        return
+    if not check_destinations(cfg, cfg["music_flac_dir"], cfg["music_mp3_dir"]):
+        return
+    for a in ready:
+        print(f"   - {a.relative_to(cfg['music_staging'])}")
+    print(
+        "\nbeets shows the best MusicBrainz match(es) for each album. Common answers:\n"
+        "  A        apply the match shown          1-5  pick a numbered candidate\n"
+        "  M        more candidates                I    enter a MusicBrainz release ID or URL\n"
+        "  E        search by artist/album name    U    use as-is (keep the ripped tags)\n"
+        "  S        skip (album stays in staging)  B    abort (stop reviewing music)\n"
+        "Approved albums go to the FLAC library and get an MP3 copy for Navidrome.\n",
+        flush=True,
+    )
+    subprocess.run([cfg["beet"], "import", *map(str, ready)])
+    sync_mp3(cfg, check=False)
+
+    # abcde leaves cover art/playlists behind; tidy folders whose audio beets moved away
+    for a in ready:
+        if a.is_dir() and not any(p.suffix.lower() in AUDIO_EXT for p in a.iterdir() if p.is_file()):
+            for p in a.iterdir():
+                if p.is_file() and p.suffix.lower() in ABCDE_LEFTOVERS:
+                    p.unlink()
+    remove_empty_dirs(cfg["music_staging"])
+
+    left = find_albums(cfg)
+    if left:
+        print(f"\n{len(left)} album(s) still in staging (skipped or still ripping). Run review-rips music again later.")
+
+
+def sync_mp3(cfg, check=True):
+    """Make MP3 copies of any FLAC album that doesn't have one yet (with cover art)."""
+    if check and not check_destinations(cfg, cfg["music_mp3_dir"]):
+        return
+    print("\nUpdating the MP3 copy for Navidrome (albums that already have MP3s are skipped)...")
+    result = subprocess.run([cfg["beet"], "convert", "-y", "-a"], capture_output=True, text=True)
+    made = sum(1 for line in result.stderr.splitlines() + result.stdout.splitlines()
+               if line.startswith("convert: Finished encoding"))
+    if result.returncode != 0:
+        print(result.stdout + result.stderr)
+        print("  ! beet convert failed (see above).")
+    else:
+        print(f"  {made} track(s) converted.")
+
+
+# --------------------------------------------------------------- movies ----
+
+def find_videos(cfg):
+    items = []
+    for kind in ("movies", "tv", "unidentified"):
+        base = cfg["completed"] / kind
+        if base.is_dir():
+            items += [(kind, d) for d in sorted(base.iterdir()) if d.is_dir() and not d.name.startswith(".")]
+    return items
+
+
+def main_video(folder: Path):
+    videos = [p for p in folder.iterdir() if p.is_file() and p.suffix.lower() in VIDEO_EXT]
+    return max(videos, key=lambda p: p.stat().st_size) if videos else None
+
+
+def show_video_item(kind, folder: Path):
+    label = {"movies": "Movie", "tv": "TV", "unidentified": "UNIDENTIFIED"}[kind]
+    print(f"\n--- [{label}] {folder.name}   ({human_size(dir_size(folder))})")
+    if kind == "unidentified":
+        print("    ARM could not identify this disc. You must set a title before saving.")
+    for p in sorted(folder.iterdir()):
+        if p.is_file() and p.suffix.lower() in VIDEO_EXT:
+            print(f"    {p.name}   {human_size(p.stat().st_size)}   {duration(p)}")
+        elif p.is_dir():
+            n = sum(1 for f in p.rglob("*") if f.suffix.lower() in VIDEO_EXT)
+            print(f"    {p.name}/   {n} video file(s)")
+
+
+def edit_title(title, year):
+    title = clean_name(ask_text("    Title", title))
+    year = ask_text("    Year (blank for none)", year)
+    if year and not re.fullmatch(r"\d{4}", year):
+        print("    Year must be 4 digits; leaving it blank.")
+        year = ""
+    return title, year
+
+
+def save_movie(cfg, folder: Path, name: str) -> bool:
+    dest = cfg["movies_dir"] / name
+    if dest.exists():
+        print(f"  ! {dest} already exists on the NAS (a different copy, or an interrupted save).")
+        if ask("    [m]erge into it  [s]kip > ", "ms", "s") != "m":
+            return False
+    main = main_video(folder)
+    if main and main.stem != name:
+        main = main.rename(folder / f"{name}{main.suffix}")   # Jellyfin/Plex naming: Title (Year)/Title (Year).mkv
+    # Any other video next to the main feature is a bonus feature: put it in extras/
+    for p in list(folder.iterdir()):
+        if p.is_file() and p.suffix.lower() in VIDEO_EXT and p != main:
+            (folder / "extras").mkdir(exist_ok=True)
+            p.rename(folder / "extras" / p.name)
+    print(f"  Copying to {dest} ...")
+    rsync_move(folder, dest)
+    print("  Saved.")
+    return True
+
+
+# ------------------------------------------------------------------- tv ----
+
+EPISODE = re.compile(r"S(\d+)E(\d+)", re.IGNORECASE)
+ROLE_LABEL = {"ep": "episode", "all": "PLAY ALL?", "extra": "extra"}
+
+
+def video_files(folder: Path):
+    """Every video in the rip, including any extras/ subfolder, in disc title order."""
+    vids = [p for p in folder.rglob("*") if p.is_file() and p.suffix.lower() in VIDEO_EXT]
+    return sorted(vids, key=lambda p: natural_key(str(p.relative_to(folder))))
+
+
+def guess_roles(lengths):
+    """Guess which titles are episodes. Compared with the typical (median) title:
+    much longer = a 'play all' title that strings episodes together,
+    much shorter = a bonus feature."""
+    known = sorted(x for x in lengths if x)
+    if len(known) < 2:
+        return ["ep"] * len(lengths)
+    typical = known[len(known) // 2]
+    roles = []
+    for x in lengths:
+        if x is None:
+            roles.append("ep")
+        elif x > 1.8 * typical:
+            roles.append("all")
+        elif x < 0.6 * typical:
+            roles.append("extra")
+        else:
+            roles.append("ep")
+    return roles
+
+
+def next_episode(cfg, name: str, season: int) -> int:
+    """First free episode number, so disc 2 continues where disc 1 stopped."""
+    season_dir = cfg["tv_dir"] / name / f"Season {season:02d}"
+    numbers = [0]
+    if season_dir.is_dir():
+        for p in season_dir.iterdir():
+            m = EPISODE.search(p.name)
+            if m and int(m[1]) == season:
+                numbers.append(int(m[2]))
+    return max(numbers) + 1
+
+
+def ask_number(prompt: str, default: int) -> int:
+    while True:
+        value = ask_text(prompt, str(default))
+        if value.isdigit() and int(value) > 0:
+            return int(value)
+        print("    Please enter a whole number above 0.")
+
+
+def rsync_file(src: Path, dest: Path):
+    sys.stdout.flush()
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    subprocess.run(["rsync", "-t", "--info=progress2", "--remove-source-files", str(src), str(dest)], check=True)
+
+
+def review_tv(cfg, folder: Path, title: str, year: str) -> bool:
+    """Number the episodes on one TV disc and save them as 'Show - S01E01.mkv'."""
+    name = f"{title} ({year})" if year else title
+    files = video_files(folder)
+    if not files:
+        print("    No video files in this rip.")
+        return False
+    print("    Measuring titles...", flush=True)
+    lengths = [seconds(f) for f in files]
+    guessed = guess_roles(lengths)
+    episodes = [i for i, r in enumerate(guessed) if r == "ep"]
+    season = ask_number("    Season number", 1)
+    first = next_episode(cfg, name, season)
+    if first > 1:
+        print(f"    Season {season} already has episodes up to E{first - 1:02d} on the NAS; continuing from E{first:02d}.")
+
+    while True:
+        width = max(2, len(str(first + len(episodes) - 1)))
+        print(f"\n    {'#':>3}  {'title':<28} {'length':>8}  saved as")
+        for i, f in enumerate(files):
+            if i in episodes:
+                k = episodes.index(i)
+                target = f"{title} - S{season:02d}E{first + k:0{width}d}{f.suffix}"
+            elif guessed[i] == "all":
+                target = "(PLAY ALL? not saved; moved to rejected)"
+            else:
+                target = "extras/"
+            print(f"    {i:>3}  {str(f.relative_to(folder)):<28} {fmt_length(lengths[i]):>8}  {target}")
+        print("    Check the order: disc order is usually, but not always, episode order.")
+        choice = ask(
+            "    [a]ccept  [n]umbering (season/first episode)  [e]pisodes (choose titles/order)  [b]ack > ",
+            "aneb",
+        )
+        if choice in ("b", "q"):
+            return False
+        if choice == "n":
+            season = ask_number("    Season number", season)
+            first = ask_number("    First episode number on this disc", next_episode(cfg, name, season))
+            continue
+        if choice == "e":
+            current = " ".join(map(str, episodes))
+            raw = ask_text("    Episode titles in episode order, by # (others become extras)", current)
+            try:
+                chosen = [int(x) for x in raw.replace(",", " ").split()]
+            except ValueError:
+                chosen = []
+            if not chosen or len(set(chosen)) != len(chosen) or not all(0 <= x < len(files) for x in chosen):
+                print("    Enter each # once, separated by spaces, e.g. 0 1 2 3")
+                continue
+            episodes = chosen
+            # titles dropped from the list are extras, unless they look like 'play all'
+            guessed = [("ep" if i in episodes else ("all" if guessed[i] == "all" else "extra"))
+                       for i in range(len(files))]
+            continue
+
+        # accept
+        show_dir = cfg["tv_dir"] / name
+        season_dir = show_dir / f"Season {season:02d}"
+        plan = []
+        for k, i in enumerate(episodes):
+            f = files[i]
+            plan.append((f, season_dir / f"{title} - S{season:02d}E{first + k:0{width}d}{f.suffix}"))
+        for i, f in enumerate(files):
+            if i not in episodes and guessed[i] != "all":
+                plan.append((f, show_dir / "extras" / f"S{season:02d} {f.name}"))
+        clashes = [dest for _src, dest in plan if dest.exists()]
+        if clashes:
+            print("  ! These already exist on the NAS; nothing was copied:")
+            for dest in clashes:
+                print(f"      {dest}")
+            print("    Change the numbering (n) or skip this disc.")
+            continue
+        for src, dest in plan:
+            print(f"  {src.name} -> {dest.relative_to(cfg['tv_dir'])}")
+            rsync_file(src, dest)
+        remove_empty_dirs(folder)
+        leftovers = [p for p in folder.rglob("*") if p.is_file()]
+        if leftovers:
+            reject(cfg, folder, "tv-leftovers")
+        else:
+            folder.rmdir()
+        print(f"  Saved {len(episodes)} episode(s) to {season_dir}.")
+        return True
+
+
+def review_movies(cfg):
+    items = find_videos(cfg)
+    ready = [(k, d) for k, d in items if is_settled(d, cfg)]
+    busy = len(items) - len(ready)
+    print(f"\n== Movies/TV: {len(ready)} rip(s) ready" + (f", {busy} still being written" if busy else ""))
+    if not ready:
+        return
+    if not check_destinations(cfg, cfg["movies_dir"], cfg["tv_dir"]):
+        return
+
+    for kind, folder in ready:
+        m = TITLE_YEAR.match(folder.name)
+        title, year = (m["title"], m["year"]) if m else (folder.name, "")
+        target = "tv" if kind == "tv" else "movies"
+        needs_title = kind == "unidentified"
+
+        while True:
+            show_video_item(kind, folder)
+            name = f"{title} ({year})" if year else title
+            print(f"    Will save as: {target.upper()}  '{name}'")
+            choice = ask(
+                "    [a]ccept  [e]dit title/year  [t]oggle movie/TV  [s]kip  [r]eject  [q]uit > ",
+                "aetsrq",
+            )
+            if choice == "q":
+                return
+            if choice == "s":
+                break
+            if choice == "r":
+                if ask("    Move this rip to the rejected folder? [y/N] ", "yn", "n") == "y":
+                    reject(cfg, folder, kind)
+                    break
+                continue
+            if choice == "t":
+                target = "movies" if target == "tv" else "tv"
+                continue
+            if choice == "e":
+                title, year = edit_title(title, year)
+                needs_title = not title
+                continue
+            if choice == "a":
+                if needs_title:
+                    print("    Set a title first (e).")
+                    continue
+                if name != folder.name:
+                    renamed = folder.with_name(name)
+                    if renamed.exists():
+                        print(f"  ! Another rip in staging is already named '{name}'.")
+                        continue
+                    folder = folder.rename(renamed)
+                saved = save_movie(cfg, folder, name) if target == "movies" else review_tv(cfg, folder, title, year)
+                if saved:
+                    break
+
+
+# --------------------------------------------------------------- status ----
+
+def status(cfg, brief=False):
+    albums = find_albums(cfg)
+    videos = find_videos(cfg)
+    ready_a = sum(is_settled(a, cfg) for a in albums)
+    ready_v = sum(is_settled(d, cfg) for _k, d in videos)
+    ripping = any(d.is_dir() and any(d.rglob("*.*")) for d in cfg["busy_dirs"]) \
+        or ready_a < len(albums) or ready_v < len(videos)
+
+    if brief:
+        if ready_a or ready_v:
+            print(f"Rips waiting for review: {ready_a} album(s), {ready_v} movie/TV rip(s). Open rip-review, or run: docker exec -it rip-review review-rips")
+        return
+    print(f"Music albums ready:   {ready_a}" + (f"  (+{len(albums) - ready_a} in progress)" if len(albums) > ready_a else ""))
+    print(f"Movie/TV rips ready:  {ready_v}" + (f"  (+{len(videos) - ready_v} in progress)" if len(videos) > ready_v else ""))
+    print(f"ARM busy:             {'yes' if ripping else 'no'}")
+    if cfg["rejected"].is_dir() and any(cfg["rejected"].iterdir()):
+        print(f"Rejected (delete by hand when sure): {cfg['rejected']}")
+
+
+def main():
+    args = sys.argv[1:]
+    if args and args[0] in ("-h", "--help", "help"):
+        print(__doc__)
+        return
+    cfg = load_config()
+    cmd = args[0] if args else "all"
+    if cmd == "status":
+        status(cfg, brief="--brief" in args)
+    elif cmd == "music":
+        review_music(cfg)
+    elif cmd == "sync":
+        sync_mp3(cfg)
+    elif cmd in ("movies", "movie", "tv"):
+        review_movies(cfg)
+    elif cmd == "all":
+        status(cfg)
+        review_music(cfg)
+        review_movies(cfg)
+    else:
+        sys.exit(f"review-rips: unknown command '{cmd}'. Try: review-rips --help")
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except KeyboardInterrupt:
+        print("\nStopped. Anything not yet approved is still in staging.")
+        sys.exit(130)

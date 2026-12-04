@@ -1,6 +1,10 @@
 # rip-review
 
-Web app for reviewing rips on the ripping VM before they are saved to the NAS: movies, TV and music, plus fixing what's already there. Built with [TanStack Start](https://tanstack.com/start) (React, TypeScript) and runs as a Docker container on the VM, deployed by the `review_app` role of the [homelab ripping-vm playbook](https://github.com/meddlin/homelab/tree/main/ripping-vm). User guide: [`content/articles/ripping-vm.md`](https://github.com/meddlin/homelab/blob/main/content/articles/ripping-vm.md).
+Web app for reviewing rips from [ARM](https://github.com/automatic-ripping-machine/automatic-ripping-machine) (Automatic Ripping Machine) before they are saved to the NAS: movies, TV and music, plus fixing what's already there. Built with [TanStack Start](https://tanstack.com/start) (React, TypeScript). It runs as a Docker container next to ARM; the image also has beets (music tagging and filing), ffmpeg and the `review-rips` terminal command.
+
+- **Deploy:** [`docs/deploy.md`](docs/deploy.md): what the host needs, `deploy/compose.yaml`, settings, updates, Komodo.
+- **Use:** [`docs/usage.md`](docs/usage.md): reviewing movies, TV and music, the library, the terminal command, troubleshooting.
+- [What was tested](docs/testing.md).
 
 ## How it's put together
 
@@ -8,6 +12,8 @@ Web app for reviewing rips on the ripping VM before they are saved to the NAS: m
 - `src/server/fns.ts`: every server function the pages call. Each one requires a session (`auth.ts`).
 - `src/server/`: staging scan, NAS library and safe file moves (`library.ts`), ARM job list and database (`arm.ts`, `armdb.ts`), TMDb, MusicBrainz, TheDiscDB (`discdb.ts`), beets, background task queue, sqlite save history.
 - `src/lib/discdb.ts`: matches a rip's titles to a TheDiscDB disc (by length, using MakeMKV's title order to tell same-length titles apart) and turns the match into roles, names, Jellyfin extras folders and episode numbers. Tested against real TheDiscDB data in `test/fixtures/`.
+- `bin/review-rips`: the terminal fallback (Python, stdlib only), copied into the image. Same settings as the app.
+- `deploy/`: compose file, settings template and beets config for running it.
 - `src/lib/`: pure naming and planning logic shared by the browser and server (`media.ts`, `plan.ts`). Unit-tested in `test/`.
 - `test/`: unit tests (vitest). `test/server/` covers the server modules against temporary folders and real sqlite, with `fetch`, the `config` module and the external programs (`ffprobe`, `ffmpeg`, `rsync`, `findmnt`, `beet`) mocked, so the tests need none of them installed. The server functions in `fns.ts` and the pages have no unit tests.
 
@@ -34,7 +40,7 @@ docker run --rm -p 3300:3000 --user 1001:1001 \
   -v /path/to/fake/home/arm:/home/arm -v /path/to/fake/nas:/mnt/nas rip-review:dev
 ```
 
-Settings are environment variables; see `src/server/config.ts` (the role writes them to `/opt/rip-review/.env`).
+Settings are environment variables, all listed in [`deploy/.env.example`](deploy/.env.example) and read in `src/server/config.ts`. beets reads `deploy/beets/config.yaml` (copied into the image as `/etc/beets/config.yaml`).
 
 ## Release
 
@@ -50,9 +56,9 @@ Pull requests stop there; nothing is published. When all four pass on a push to 
 - every push to `main`: tags `latest` and the commit SHA
 - a version tag (`git tag v0.2.0 && git push --tags`): tags `0.2.0` and the commit SHA
 
-To deploy, set `rip_review_version` in homelab's `ripping-vm/group_vars/all/main.yml` to the tag you want and run `ansible-playbook site.yml --tags review_app`.
+To deploy a release, set `RIP_REVIEW_VERSION` in the host's `.env` and pull (see [`docs/deploy.md`](docs/deploy.md#update)).
 
-The image's beets version is `BEETS_VERSION` in the workflow (also the image label `rip-review.beets-version`). The VM's `review-rips` CLI shares the same beets library database, so when you change it, change `beets_version` in homelab to match.
+The image's beets version is `BEETS_VERSION` in the workflow (also the image label `rip-review.beets-version`). beets runs only in the image, so the app and `review-rips` always share one version. Before raising it, check the new version's changelog for library database changes: the host's library database is upgraded the first time the new version opens it.
 
 ### Pinned actions
 

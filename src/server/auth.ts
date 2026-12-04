@@ -1,4 +1,4 @@
-// One shared password (from the vault), remembered in a signed cookie for 30 days.
+// One shared password (APP_PASSWORD), remembered in a signed cookie for 30 days.
 // With no APP_PASSWORD set, the app is open to anyone who can reach it on the LAN.
 import { createHash, createHmac, timingSafeEqual } from 'node:crypto'
 import { getCookie, setCookie, deleteCookie } from '@tanstack/react-start/server'

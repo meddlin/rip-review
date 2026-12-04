@@ -1,0 +1,15 @@
+# What was tested
+
+**rip-review** was built as its Docker image and run on a Mac against fake staging, NAS and ARM data (generated videos and FLACs, a copy of ARM's database layout, and a stub of ARM's job API):
+
+- **TheDiscDB:** tested against the live service with fake rips that have the exact title lengths of two real discs. *Heat* (2009 Blu-ray): the main feature and all nine catalogued bonus features were named and filed by type, and the save produced `featurettes/The Making of HEAT.mkv` and so on. *Avatar: The Last Airbender*, Book One Disc Two: all 20 titles matched, episodes E09–E16 were numbered from the database (E09 is the 17th title on the disc), same-length titles were told apart by disc order, the "No Intro" duplicates and "Play All" were set aside, and the three bonus features were named. Unit tests use trimmed copies of the real TheDiscDB data.
+- **Tested:** sign-in; queue with an active ARM job flagged as a duplicate (by title, and by disc label after a save); movie save with a version label into the existing folder; typed extras (`featurettes/`) and a not-wanted title; TV disc 2 continuing at E05 with play-all and extras detected and an episode reordered; an unidentified disc blocked until it has a title; real MusicBrainz search, release comparison and import (FLAC library + MP3 copy with art); a release ID written by Picard picked up automatically; Picard's container serving its browser UI on the staging folder; library edits (album year change, album re-match, movie/TV renames, episode renumbering with a swap); reject, restore and permanent delete. Unit tests cover naming, duplicate matching, episode planning, parsing and TheDiscDB matching.
+- **Not tested:** live TMDb search and episode names (no API key was available while building; the code follows TMDb's documented API).
+
+**`review-rips`** (tested when it ran on the VM itself, before it moved into the image): real MusicBrainz lookups, FLAC and MP3 libraries with cover art, multi-disc folders, movie rename and extras (including bonus titles outside `extras/`), TV episode numbering (play-all and extras detection, reordering, numbering continued across discs, a disc misidentified as a movie), reject, and holding back rips that are still being written.
+
+**`deploy/`** (after rip-review became self-contained):
+
+- `docker compose config` validates with and without the `picard` profile (and with `COMPOSE_PROFILES=picard` in `.env`).
+- In a container run on fake staging: `review-rips status` (and `--brief`) counts waiting rips and ARM activity, `review-rips music` refuses to write to destinations that aren't network mounts, `beet version` shows beets 2.8.0 with all plugins including `musicbrainz`, beets reads the shipped config from `/etc/beets` (mounted read-only) and creates its library database under `/home/arm/.config/beets`, and the app's import overlay still layers on top of it.
+- **Not tested:** the new `review-rips` end to end inside the container (interactive beets import), and a deploy on the real VM or through Komodo.
