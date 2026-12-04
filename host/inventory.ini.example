@@ -1,0 +1,4 @@
+# Copy to inventory.ini (setup.sh does this) and set the VM's address and your login user.
+# You must be able to: ssh youruser@<address>   (with your SSH key), and use sudo there.
+[ripper]
+ripper ansible_host=192.168.1.50 ansible_user=youruser

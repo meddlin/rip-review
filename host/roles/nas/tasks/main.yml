@@ -1,0 +1,67 @@
+---
+- name: Install NFS client
+  ansible.builtin.apt:
+    name: nfs-common
+    state: present
+  when: nas_protocol == "nfs"
+
+- name: Install SMB client
+  ansible.builtin.apt:
+    name: cifs-utils
+    state: present
+  when: nas_protocol == "cifs"
+
+- name: Write SMB credentials (readable by root only)
+  ansible.builtin.copy:
+    dest: /etc/nas-credentials
+    content: |
+      username={{ nas_username }}
+      password={{ nas_password }}
+    owner: root
+    group: root
+    mode: "0600"
+  no_log: true
+  when: nas_protocol == "cifs"
+
+- name: Create mount points
+  ansible.builtin.file:
+    path: "{{ item.path }}"
+    state: directory
+    mode: "0755"
+  loop: "{{ nas_mounts }}"
+  loop_control:
+    label: "{{ item.path }}"
+
+- name: Mount NAS shares (and add them to /etc/fstab)
+  ansible.posix.mount:
+    src: "{{ item.src }}"
+    path: "{{ item.path }}"
+    fstype: "{{ 'nfs' if nas_protocol == 'nfs' else 'cifs' }}"
+    opts: "{{ nas_nfs_options if nas_protocol == 'nfs' else nas_cifs_options }}"
+    state: mounted
+  loop: "{{ nas_mounts }}"
+  loop_control:
+    label: "{{ item.src }} -> {{ item.path }}"
+
+- name: Check the arm user can write to each share
+  ansible.builtin.command:
+    argv: [test, -w, "{{ item.path }}"]
+  become: true
+  become_user: arm
+  changed_when: false
+  failed_when: false
+  register: nas_write_check
+  loop: "{{ nas_mounts }}"
+  loop_control:
+    label: "{{ item.path }}"
+
+- name: Fail if a share is not writable by the arm user
+  ansible.builtin.fail:
+    msg: >-
+      The arm user (UID {{ arm_uid }}) cannot write to {{ item.item.path }}.
+      On the NAS, give UID {{ arm_uid }} write access to that share (NFS), or check the
+      SMB login (nas_username / nas_password) in settings.yml. See docs/deploy.md, "What the host needs".
+  when: item.rc != 0
+  loop: "{{ nas_write_check.results }}"
+  loop_control:
+    label: "{{ item.item.path }}"

@@ -1,5 +1,7 @@
 # Deploying rip-review
 
+**Quickest way:** on your own computer, run [`host/setup.sh`](../host/setup.sh). It sets up a fresh Debian/Ubuntu VM over SSH with everything below (the arm user, NAS mounts, Docker, ARM) and starts rip-review. See [Set up a VM with setup.sh](#set-up-a-vm-with-setupsh). The rest of this page explains what it does, and how to deploy by hand or with Komodo.
+
 rip-review runs as one Docker container on the same host as [ARM](https://github.com/automatic-ripping-machine/automatic-ripping-machine) (Automatic Ripping Machine). ARM rips discs into staging folders on the host's disk; rip-review shows them for review and, once you approve, files them on the NAS. Everything it needs is in [`deploy/`](../deploy/):
 
 | File | What it is |
@@ -12,7 +14,7 @@ The image is `ghcr.io/meddlin/rip-review` (public). It contains the app, beets, 
 
 ## What the host needs
 
-rip-review doesn't set up the host. Before you start it, the host must have:
+`deploy/` doesn't set up the host (`host/setup.sh` does). Before you start rip-review, the host must have:
 
 1. **An `arm` user and group with UID and GID 1001** that own `/home/arm`. The container runs as 1001:1001, so everything it writes (staging, NAS files, the beets library) belongs to `arm`. `/home/arm` is mounted into the container at the same path.
 2. **The NAS shares mounted** at the paths set in `.env`. Defaults:
@@ -40,11 +42,35 @@ rip-review doesn't set up the host. Before you start it, the host must have:
 
    ARM also uses `/home/arm/media/raw` and `/home/arm/media/transcode` while it works; rip-review treats rips as busy while those aren't empty (`BUSY_DIRS`), and only offers a rip once nothing in it has changed for 10 minutes (`SETTLE_MINUTES`).
 
-The [homelab `ripping-vm` playbook](https://github.com/meddlin/homelab/tree/main/ripping-vm) sets up a Proxmox VM this way (arm user, NAS mounts, Docker, ARM).
+## Set up a VM with setup.sh
 
-## Install
+`host/` is an Ansible playbook with a wrapper script. You run it on your own computer (macOS or Linux, with Ansible installed: `brew install ansible`), and it connects to the VM over SSH.
 
-On the host:
+```bash
+git clone https://github.com/meddlin/rip-review.git
+cd rip-review/host
+./setup.sh
+```
+
+1. **First run:** it creates `inventory.ini` and `settings.yml` (both git-ignored; `settings.yml` is readable only by you), lists what to fill in, and lists what you must have ready that it can't do for you: the VM itself with SSH access, the drive passed through to the VM, the four NAS shares writable by UID 1001, and a TMDb API key.
+2. **Fill them in:** the VM's address and your login user in `inventory.ini`; the NAS shares, `app_password`, `tmdb_api_key` and `timezone` in `settings.yml`. Every setting is explained in the file. To keep the secrets encrypted, run `ansible-vault encrypt settings.yml`; `setup.sh` then asks for the vault password.
+3. **Run `./setup.sh` again.** It checks Ansible, your two files and SSH to the VM, then asks for your sudo password on the VM (press Enter if sudo needs none). Before changing anything on the VM, the playbook checks `settings.yml` and stops with a list of what to fix (an example NAS address left in, SMB without a login, no API key for ARM's lookup). Then it:
+
+   | Part (`--tags`) | What it does on the VM |
+   |---|---|
+   | `base` | Installs qemu-guest-agent, lsscsi, python3. Sets the timezone. Creates the `arm` user and group (UID/GID 1001, in `cdrom` and `video`, no password login) |
+   | `nas` | Installs the NFS or SMB client, mounts the four shares at `/mnt/nas/...` and adds them to `/etc/fstab` (`nofail`), then checks the `arm` user can write to each one |
+   | `docker` | Installs Docker Engine and the compose plugin from Docker's apt repository |
+   | `arm` | Creates ARM's folders under `/home/arm`, writes `/opt/arm-docker/compose.yml` and starts ARM, then sets the ARM and abcde settings listed above (plus the metadata provider and API key, manual-wait time, `extras` folder name, eject when done) |
+   | `rip_review` | Copies `deploy/` to `/opt/rip-review`, creates `.env` from `.env.example` on the first run and writes your settings into it, and starts rip-review (and Picard, if `picard_enabled`) |
+
+4. **At the end** it prints the addresses and what's left to do by hand: change ARM's `admin` / `password` login, and turn off renaming in Picard. If no optical drive was found, it says so.
+
+Re-running is safe: it only changes what differs. Run one part with `./setup.sh --tags arm`, or see what would change with `./setup.sh --check --diff`. With `rip_review_version: latest`, re-running also updates rip-review to the newest image. Settings you change by hand in `/opt/rip-review/.env` are kept, except the ones `settings.yml` sets.
+
+## Install by hand
+
+On a host that already meets [What the host needs](#what-the-host-needs):
 
 ```bash
 sudo mkdir -p /opt/rip-review

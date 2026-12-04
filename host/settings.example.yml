@@ -1,0 +1,43 @@
+# Settings for setup.sh. Copy to settings.yml (setup.sh does this), fill in, re-run setup.sh.
+# settings.yml holds passwords: it is git-ignored. To encrypt it:
+#   ansible-vault encrypt settings.yml     (setup.sh then asks for the vault password)
+# Anything not here has a sensible default in group_vars/all/defaults.yml.
+
+# --- The VM ---------------------------------------------------------------------------------
+timezone: America/New_York
+
+# --- NAS ------------------------------------------------------------------------------------
+# Create these four shares on the NAS first, and let UID/GID 1001 write to them (with NFS,
+# either give UID 1001 write permission or map all users to a NAS account that can write).
+# They are mounted on the VM at /mnt/nas/music-flac, /mnt/nas/music, /mnt/nas/movies and
+# /mnt/nas/tv.
+nas_protocol: nfs              # nfs or cifs (SMB)
+nas_shares:                    # NFS: "host:/export"   SMB: "//host/share"
+  music_flac: "nas.example:/volume1/music-flac"   # FLAC library (permanent copy)
+  music_mp3: "nas.example:/volume1/music"         # MP3 copy (give Navidrome only this one)
+  movies: "nas.example:/volume1/movies"
+  tv: "nas.example:/volume1/tv"
+# SMB only: the NAS account to mount the shares with
+nas_username: ""
+nas_password: ""
+
+# --- rip-review -----------------------------------------------------------------------------
+# Image tag: latest (newest build of main; re-running setup.sh updates to it), or a release
+# such as 0.2.0, or a commit SHA.
+rip_review_version: latest
+# Sign-in password for the web app. Empty = no sign-in (anyone on your network can use it).
+app_password: ""
+# TMDb API key (free: https://www.themoviedb.org/settings/api). rip-review uses it for title
+# search, posters and TV episode names; ARM uses it for its first guess at a movie's title.
+tmdb_api_key: ""
+# Optional contact (URL or email) sent to MusicBrainz in the User-Agent, as they ask.
+musicbrainz_contact: ""
+# MusicBrainz Picard in the browser (port 5800), for hard-to-match albums.
+picard_enabled: true
+
+# --- ARM ------------------------------------------------------------------------------------
+# Optical drives to give ARM. On the VM, `lsscsi -g` lists them (the /dev/sr* column).
+arm_drives: [/dev/sr0]
+# ARM's movie title lookup: tmdb (uses tmdb_api_key above) or omdb (needs omdb_api_key).
+arm_metadata_provider: tmdb
+omdb_api_key: ""

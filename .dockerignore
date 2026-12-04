@@ -4,3 +4,5 @@ node_modules
 .tanstack
 dist
 test
+host
+deploy/.env

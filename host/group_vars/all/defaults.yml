@@ -1,0 +1,56 @@
+---
+# Defaults for setup.sh / site.yml. Your own values go in settings.yml (passed with
+# -e @settings.yml, so they override these). Change these only if you know why: rip-review
+# expects the arm user to be UID/GID 1001 with its home at /home/arm.
+
+# --- Settings you may set in settings.yml (see settings.example.yml) ---
+timezone: Etc/UTC
+nas_protocol: nfs
+nas_shares: {}
+nas_username: ""
+nas_password: ""
+rip_review_version: latest
+app_password: ""
+tmdb_api_key: ""
+musicbrainz_contact: ""
+picard_enabled: true
+arm_drives: [/dev/sr0]
+arm_metadata_provider: tmdb
+omdb_api_key: ""
+
+# --- arm user (fixed by rip-review: its container runs as 1001:1001) ---
+arm_uid: 1001
+arm_gid: 1001
+arm_home: /home/arm
+
+# --- NAS mounts ---
+# Where each share is mounted on the VM. rip-review uses the same paths.
+nas_paths:
+  music_flac: /mnt/nas/music-flac
+  music_mp3: /mnt/nas/music
+  movies: /mnt/nas/movies
+  tv: /mnt/nas/tv
+nas_mounts:
+  - { src: "{{ nas_shares.music_flac }}", path: "{{ nas_paths.music_flac }}" }
+  - { src: "{{ nas_shares.music_mp3 }}", path: "{{ nas_paths.music_mp3 }}" }
+  - { src: "{{ nas_shares.movies }}", path: "{{ nas_paths.movies }}" }
+  - { src: "{{ nas_shares.tv }}", path: "{{ nas_paths.tv }}" }
+nas_nfs_options: "rw,hard,noatime,_netdev,nofail"
+nas_cifs_options: "rw,vers=3.1.1,uid={{ arm_uid }},gid={{ arm_gid }},file_mode=0664,dir_mode=0775,credentials=/etc/nas-credentials,_netdev,nofail"
+
+# --- ARM ---
+arm_image: automaticrippingmachine/automatic-ripping-machine:latest
+arm_web_port: 8080
+arm_cpuset: ""                 # CPU threads ARM may use, e.g. "1-3". Empty = all.
+# Shortest title ARM rips, in seconds. ARM's default is 600 (10 min), which skips most
+# trailers, featurettes and deleted scenes. 120 keeps them; reject the junk in rip-review.
+arm_min_length: 120
+# ARM waits this long after identifying a movie disc before ripping, so you can fix the title
+# in its web UI first. false = rip straight away (you can still fix names in rip-review).
+arm_manual_wait: true
+arm_manual_wait_time: 60       # seconds
+
+# --- rip-review ---
+rip_review_dir: /opt/rip-review
+rip_review_port: 8090
+picard_port: 5800

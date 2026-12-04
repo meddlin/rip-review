@@ -1,0 +1,85 @@
+---
+# rip-review from this repository's deploy/ folder, run with docker compose in rip_review_dir.
+# .env is created from deploy/.env.example once; after that only the settings below are
+# updated in it, so anything else you change in .env by hand is kept.
+- name: Create the rip-review folders
+  ansible.builtin.file:
+    path: "{{ item.path }}"
+    state: directory
+    owner: "{{ item.owner }}"
+    group: "{{ item.owner }}"
+    mode: "{{ item.mode }}"
+  loop:
+    - { path: "{{ rip_review_dir }}", owner: root, mode: "0755" }
+    - { path: "{{ rip_review_dir }}/beets", owner: root, mode: "0755" }
+    - { path: "{{ arm_home }}/picard", owner: arm, mode: "0750" }
+  loop_control:
+    label: "{{ item.path }}"
+
+- name: Copy the compose file and beets config
+  ansible.builtin.copy:
+    src: "{{ playbook_dir }}/../deploy/{{ item }}"
+    dest: "{{ rip_review_dir }}/{{ item }}"
+    mode: "0644"
+  loop: [compose.yaml, .env.example, beets/config.yaml]
+  register: rip_review_files
+
+# beets/config.yaml names the two music folders; keep it in step with the NAS mount paths.
+- name: Point beets at the music folders
+  ansible.builtin.replace:
+    path: "{{ rip_review_dir }}/beets/config.yaml"
+    regexp: "{{ item.regexp }}"
+    replace: "{{ item.replace }}"
+  loop:
+    - { regexp: '^directory: .*$', replace: "directory: {{ nas_paths.music_flac }}" }
+    - { regexp: '^  dest: .*$', replace: "  dest: {{ nas_paths.music_mp3 }}" }
+  loop_control:
+    label: "{{ item.replace | trim }}"
+  register: rip_review_beets
+
+- name: Create .env from .env.example (first run only)
+  ansible.builtin.copy:
+    src: "{{ rip_review_dir }}/.env.example"
+    dest: "{{ rip_review_dir }}/.env"
+    remote_src: true
+    force: false
+    owner: root
+    group: root
+    mode: "0600"
+
+# Secrets are single-quoted: compose then reads them literally ($ and # included).
+- name: Write the settings into .env
+  ansible.builtin.lineinfile:
+    path: "{{ rip_review_dir }}/.env"
+    regexp: "^#?\\s*{{ item.key }}="
+    line: "{{ item.key }}={{ item.value }}"
+    state: "{{ item.state | default('present') }}"
+  loop:
+    - { key: RIP_REVIEW_VERSION, value: "{{ rip_review_version }}" }
+    - { key: RIP_REVIEW_PORT, value: "{{ rip_review_port }}" }
+    - { key: APP_PASSWORD, value: "'{{ app_password }}'" }
+    - { key: TMDB_API_KEY, value: "'{{ tmdb_api_key }}'" }
+    - { key: MUSICBRAINZ_CONTACT, value: "'{{ musicbrainz_contact }}'" }
+    - { key: TZ, value: "{{ timezone }}" }
+    - { key: ARM_URL, value: "http://host.docker.internal:{{ arm_web_port }}" }
+    - { key: ARM_PUBLIC_PORT, value: "{{ arm_web_port }}" }
+    - { key: MUSIC_FLAC_DIR, value: "{{ nas_paths.music_flac }}" }
+    - { key: MUSIC_MP3_DIR, value: "{{ nas_paths.music_mp3 }}" }
+    - { key: MOVIES_DIR, value: "{{ nas_paths.movies }}" }
+    - { key: TV_DIR, value: "{{ nas_paths.tv }}" }
+    - { key: COMPOSE_PROFILES, value: picard, state: "{{ 'present' if picard_enabled else 'absent' }}" }
+    - { key: PICARD_PUBLIC_PORT, value: "{{ picard_port }}", state: "{{ 'present' if picard_enabled else 'absent' }}" }
+    - { key: PICARD_CONFIG_DIR, value: "{{ arm_home }}/picard" }
+  loop_control:
+    label: "{{ item.key }}"
+  no_log: "{{ item.key in ['APP_PASSWORD', 'TMDB_API_KEY'] }}"
+  register: rip_review_env
+
+- name: Start rip-review{{ ' and Picard' if picard_enabled else '' }}
+  community.docker.docker_compose_v2:
+    project_src: "{{ rip_review_dir }}"
+    profiles: "{{ ['picard'] if picard_enabled else [] }}"
+    state: present
+    pull: "{{ 'always' if rip_review_version == 'latest' else 'missing' }}"
+    recreate: "{{ 'always' if (rip_review_files.changed or rip_review_beets.changed or rip_review_env.changed) else 'auto' }}"
+    remove_orphans: true
