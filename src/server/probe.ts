@@ -34,10 +34,12 @@ export async function probe(file: string): Promise<Probe> {
   return result
 }
 
-/** A JPEG frame from `fraction` (0-1) of the way through a video. Cached on disk. */
-export async function thumbnail(file: string, fraction: number): Promise<string | null> {
+/** A JPEG frame from `fraction` (0-1) of the way through a video, `width` px wide. Cached on disk. */
+export async function thumbnail(file: string, fraction: number, width = 320): Promise<string | null> {
   const st = await fs.stat(file)
-  const hash = createHash('sha1').update(`${file}:${st.size}:${st.mtimeMs}:${fraction}`).digest('hex')
+  // The default width keeps its original cache key so existing thumbnails stay valid.
+  const key = `${file}:${st.size}:${st.mtimeMs}:${fraction}` + (width === 320 ? '' : `:${width}`)
+  const hash = createHash('sha1').update(key).digest('hex')
   const dir = path.join(config.stateDir, 'thumbs')
   const out = path.join(dir, `${hash}.jpg`)
   if (await exists(out)) return out
@@ -46,7 +48,7 @@ export async function thumbnail(file: string, fraction: number): Promise<string 
   const at = Math.max(0, (duration ?? 60) * fraction)
   const r = await run(
     'ffmpeg',
-    ['-v', 'error', '-ss', at.toFixed(1), '-i', file, '-frames:v', '1', '-vf', 'scale=320:-2', '-q:v', '5', '-y', out],
+    ['-v', 'error', '-ss', at.toFixed(1), '-i', file, '-frames:v', '1', '-vf', `scale=${width}:-2`, '-q:v', width > 320 ? '3' : '5', '-y', out],
     { timeoutMs: 60_000 },
   )
   return r.code === 0 && (await exists(out)) ? out : null
