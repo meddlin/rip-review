@@ -1,0 +1,10 @@
+# Installed by rip-review's host/setup.sh. See /usr/local/sbin/nas-watchdog.
+[Unit]
+Description=Check rip-review's NAS shares every minute
+
+[Timer]
+OnBootSec=2min
+OnUnitInactiveSec=1min
+
+[Install]
+WantedBy=timers.target

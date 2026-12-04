@@ -29,6 +29,53 @@ const ROLE_OPTIONS: Record<'movie' | 'tv', { value: VideoRole; label: string }[]
   ],
 }
 
+/** Where in each title the preview frames are taken from (fraction of its length). */
+const FRAMES = [0.1, 0.5, 0.9]
+
+function thumbUrl(id: string, r: { rel: string; modified: number }, p: number, large = false) {
+  return `/api/thumb?id=${encodeURIComponent(id)}&f=${encodeURIComponent(r.rel)}&p=${p}&v=${r.modified}${large ? '&size=large' : ''}`
+}
+
+/** A full-size look at one title's preview frames; ← / → step between them, Esc or a click closes. */
+function FrameViewer({ id, row, start, onClose }: { id: string; row: Row; start: number; onClose: () => void }) {
+  const ref = useRef<HTMLDialogElement>(null)
+  const [i, setI] = useState(start)
+  const step = (d: number) => setI((n) => (n + d + FRAMES.length) % FRAMES.length)
+
+  // No close() on cleanup: its async 'close' event would fire onClose. Unmounting removes the dialog anyway.
+  useEffect(() => {
+    if (!ref.current!.open) ref.current!.showModal()
+  }, [])
+
+  return (
+    <dialog
+      ref={ref}
+      className="frame-viewer"
+      onClose={onClose}
+      onClick={onClose}
+      onKeyDown={(e) => {
+        if (e.key === 'ArrowLeft') step(-1)
+        else if (e.key === 'ArrowRight') step(1)
+      }}
+    >
+      <img
+        alt={`${row.rel}, frame ${i + 1} of ${FRAMES.length}`}
+        src={thumbUrl(id, row, FRAMES[i], true)}
+        style={{ backgroundImage: `url("${thumbUrl(id, row, FRAMES[i])}")` }}
+      />
+      <div className="row" onClick={(e) => e.stopPropagation()}>
+        <button className="small" onClick={() => step(-1)} aria-label="Previous frame">←</button>
+        <span className="muted">
+          {row.rel} · {Math.round(FRAMES[i] * 100)}% in{row.length ? ` (${formatLength(row.length * FRAMES[i])})` : ''} · {i + 1}/{FRAMES.length}
+        </span>
+        <button className="small" onClick={() => step(1)} aria-label="Next frame">→</button>
+        <span className="spacer" />
+        <button className="small" onClick={onClose}>Close</button>
+      </div>
+    </dialog>
+  )
+}
+
 function initialRows(rip: Awaited<ReturnType<typeof getVideoRip>>, type: 'movie' | 'tv'): Row[] {
   let order = 0
   return rip.files.map((f, i) => {
@@ -58,6 +105,7 @@ function VideoReview() {
   const [results, setResults] = useState<Tmdb[] | null>(null)
   const [busy, setBusy] = useState('')
   const [error, setError] = useState('')
+  const [zoom, setZoom] = useState<{ rel: string; frame: number } | null>(null)
 
   const changeType = (t: 'movie' | 'tv') => {
     setType(t)
@@ -424,8 +472,10 @@ function VideoReview() {
                 <tr key={r.rel}>
                   <td>
                     <div className="thumbs">
-                      {[0.1, 0.5, 0.9].map((p) => (
-                        <img key={p} loading="lazy" alt="" src={`/api/thumb?id=${encodeURIComponent(rip.id)}&f=${encodeURIComponent(r.rel)}&p=${p}&v=${r.modified}`} />
+                      {FRAMES.map((p, i) => (
+                        <button key={p} type="button" title="Show larger" onClick={() => setZoom({ rel: r.rel, frame: i })}>
+                          <img loading="lazy" alt={`${r.rel}, frame ${i + 1}`} src={thumbUrl(rip.id, r, p)} />
+                        </button>
                       ))}
                     </div>
                   </td>
@@ -536,6 +586,9 @@ function VideoReview() {
           </button>
         </div>
       </section>
+      {zoom && rows.some((r) => r.rel === zoom.rel) && (
+        <FrameViewer id={rip.id} row={rows.find((r) => r.rel === zoom.rel)!} start={zoom.frame} onClose={() => setZoom(null)} />
+      )}
     </>
   )
 }

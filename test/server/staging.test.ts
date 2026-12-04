@@ -8,7 +8,7 @@ vi.mock('../../src/server/config', () => ({ config }))
 const { probe } = vi.hoisted(() => ({ probe: vi.fn() }))
 vi.mock('../../src/server/probe', () => ({ probe }))
 
-import { armBusyOnDisk, armWork, listAlbumRips, listVideoRips, readAlbum, videoFiles } from '../../src/server/staging'
+import { armBusyOnDisk, deleteWorkItem, listAlbumRips, listVideoRips, listWorkItems, readAlbum, videoFiles, workItemPath } from '../../src/server/staging'
 
 const tmp = useTempDir()
 const decode = (id: string) => Buffer.from(id, 'base64url').toString('utf8')
@@ -132,18 +132,79 @@ describe('armBusyOnDisk', () => {
   })
 })
 
-describe('armWork', () => {
-  it('lists what ARM is writing in each work folder, with size and the newest file', async () => {
-    expect(await armWork()).toEqual([])
-    await makeFiles(config.busyDirs[0], { 'Polar Express/title_t00.mkv': 'x'.repeat(30), 'Polar Express/title_t01.mkv': 'x'.repeat(5), 'Empty/.keep': '' })
-    await fs.rm(path.join(config.busyDirs[0], 'Empty/.keep'))
+describe('listWorkItems', () => {
+  it("lists each top-level item in ARM's working folders that holds a file, with size and whether it has settled", async () => {
+    await makeFiles(config.busyDirs[0], { 'Heat_123/title_t00.mkv': 'x'.repeat(50), 'Heat_123/title_t01.mkv': 'x'.repeat(10), 'stray.mkv': 'x'.repeat(7) })
+    await fs.mkdir(path.join(config.busyDirs[0], 'empty/nested'), { recursive: true })
+    await makeFiles(config.busyDirs[1], ['Avatar/title_t00.mkv'])
+    await backdate(path.join(config.busyDirs[0], 'Heat_123'), 60)
+
+    const items = await listWorkItems()
+    expect(items.map((i) => [i.area, i.name, i.size, i.settled])).toEqual([
+      ['raw', 'Heat_123', 60, true],
+      ['raw', 'stray.mkv', 7, false],
+      ['transcode', 'Avatar', 0, false],
+    ])
+    expect(decode(items[0].id)).toBe(path.join(config.busyDirs[0], 'Heat_123'))
+    expect(items[0].path).toBe(path.join(config.busyDirs[0], 'Heat_123'))
+  })
+  it('returns nothing when the working folders are missing', async () => {
+    expect(await listWorkItems()).toEqual([])
+  })
+})
+
+describe('workItemPath', () => {
+  const id = (p: string) => Buffer.from(p, 'utf8').toString('base64url')
+  it('accepts only direct children of the working folders', () => {
+    const ok = path.join(config.busyDirs[0], 'Heat_123')
+    expect(workItemPath(id(ok))).toBe(ok)
+    for (const bad of [
+      config.busyDirs[0],
+      path.join(config.busyDirs[0], 'Heat_123/title_t00.mkv'),
+      path.join(config.busyDirs[0], '..'),
+      path.join(config.busyDirs[0], '../completed'),
+      path.join(config.completed, 'movies'),
+      '/etc/passwd',
+    ]) {
+      expect(() => workItemPath(id(bad)), bad).toThrow(/working folders/)
+    }
+  })
+})
+
+describe('deleteWorkItem', () => {
+  it('deletes a settled leftover and leaves the rest', async () => {
+    await makeFiles(config.busyDirs[0], ['Heat_123/title_t00.mkv', 'Other/title_t00.mkv'])
+    await backdate(config.busyDirs[0], 60)
+    const [heat] = await listWorkItems()
+    await deleteWorkItem(heat.id)
+    expect(await fs.readdir(config.busyDirs[0])).toEqual(['Other'])
+  })
+  it("refuses while anything in ARM's working folders is still being written", async () => {
+    await makeFiles(config.busyDirs[0], ['Heat_123/title_t00.mkv'])
+    await backdate(config.busyDirs[0], 60)
+    await makeFiles(config.busyDirs[1], ['Heat/title_t00.mkv']) // e.g. HandBrake transcoding from raw
+    const [heat] = await listWorkItems()
+    await expect(deleteWorkItem(heat.id)).rejects.toThrow('ARM is still writing transcode/Heat')
+    expect(await fs.readdir(config.busyDirs[0])).toEqual(['Heat_123'])
+  })
+  it('refuses an item that is gone or empty', async () => {
+    await fs.mkdir(path.join(config.busyDirs[0], 'empty'), { recursive: true })
+    const id = (p: string) => Buffer.from(p, 'utf8').toString('base64url')
+    await expect(deleteWorkItem(id(path.join(config.busyDirs[0], 'empty')))).rejects.toThrow(/no longer/)
+    await expect(deleteWorkItem(id(path.join(config.busyDirs[0], 'gone')))).rejects.toThrow(/no longer/)
+  })
+})
+
+describe('listWorkItems: write activity', () => {
+  it('reports what ARM is writing: file count, the newest file and how long since anything changed', async () => {
+    await makeFiles(config.busyDirs[0], { 'Polar Express/title_t00.mkv': 'x'.repeat(30), 'Polar Express/title_t01.mkv': 'x'.repeat(5) })
     await backdate(path.join(config.busyDirs[0], 'Polar Express/title_t00.mkv'), 2)
     await makeFiles(config.busyDirs[1], { 'loose.mkv': 'x'.repeat(9) })
-    const work = await armWork()
-    expect(work.map((w) => [w.stage, w.name, w.size, w.fileCount, w.latest?.rel])).toEqual([
-      ['raw', 'Polar Express', 35, 2, 'title_t01.mkv'],
-      ['transcode', 'loose.mkv', 9, 1, 'loose.mkv'],
+    const items = await listWorkItems()
+    expect(items.map((w) => [w.area, w.name, w.size, w.fileCount, w.latest?.rel, w.settled])).toEqual([
+      ['raw', 'Polar Express', 35, 2, 'title_t01.mkv', false],
+      ['transcode', 'loose.mkv', 9, 1, 'loose.mkv', false],
     ])
-    expect(work[0].quietMs).toBeLessThan(60_000)
+    expect(items[0].quietMs).toBeLessThan(60_000)
   })
 })

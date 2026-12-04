@@ -35,9 +35,6 @@ export type AlbumRip = Activity & {
   modified: number
 }
 
-/** A folder ARM is still working in (raw = MakeMKV's output, transcode = HandBrake's). */
-export type ArmWork = Activity & { stage: string; name: string }
-
 /** One pass over a folder: its files, total size, newest change and the file that changed last. */
 async function scanFolder(dir: string) {
   let modified = 0
@@ -154,28 +151,71 @@ export async function armBusyOnDisk() {
   return false
 }
 
-/** What ARM is writing in its work folders right now: one entry per folder (or loose file) in each. */
-export async function armWork(): Promise<ArmWork[]> {
-  const out: ArmWork[] = []
-  for (const d of config.busyDirs) {
+// ------------------------------------------------- ARM's working folders --
+// ARM rips into raw/ (and transcodes into transcode/) before moving the result to completed/.
+// While it works, these show what it's writing and how fast. A rip abandoned partway leaves its
+// files there for good; these also let the user delete them.
+
+export type WorkItem = Activity & {
+  id: string // base64url of the item's full path
+  area: string // the working folder's name, e.g. "raw"
+  name: string
+  path: string
+  modified: number
+  settled: boolean
+}
+
+/** Everything in ARM's working folders that holds at least one file, one entry per top-level item. */
+export async function listWorkItems(): Promise<WorkItem[]> {
+  const out: WorkItem[] = []
+  for (const dir of config.busyDirs) {
     let entries: import('node:fs').Dirent[] = []
     try {
-      entries = await fs.readdir(d, { withFileTypes: true })
+      entries = await fs.readdir(dir, { withFileTypes: true })
     } catch {
       continue
     }
-    for (const e of entries.filter((x) => !x.name.startsWith('.')).sort((a, b) => naturalCompare(a.name, b.name))) {
-      const p = path.join(d, e.name)
+    for (const e of entries.sort((a, b) => naturalCompare(a.name, b.name))) {
+      const p = path.join(dir, e.name)
+      let scan: { modified: number; activity: Activity }
       if (e.isDirectory()) {
-        const { activity } = await scanFolder(p)
-        if (activity.fileCount) out.push({ ...activity, stage: path.basename(d), name: e.name })
+        scan = await scanFolder(p)
+        if (!scan.activity.fileCount) continue // empty folders don't make ARM look busy
       } else if (e.isFile()) {
-        try {
-          const st = await fs.stat(p)
-          out.push({ stage: path.basename(d), name: e.name, size: st.size, fileCount: 1, latest: { rel: e.name, size: st.size }, quietMs: Math.max(0, Date.now() - st.mtimeMs) })
-        } catch {}
-      }
+        const st = await fs.stat(p).catch(() => null)
+        const size = st?.size ?? 0
+        const modified = st?.mtimeMs ?? 0
+        scan = { modified, activity: { size, fileCount: 1, latest: { rel: e.name, size }, quietMs: Math.max(0, Date.now() - modified) } }
+      } else continue
+      out.push({ ...scan.activity, id: toId(p), area: path.basename(dir), name: e.name, path: p, modified: scan.modified, settled: isSettled(scan.modified) })
     }
   }
   return out
+}
+
+/** Decode a work item id, accepting only a direct child of one of ARM's working folders. */
+export function workItemPath(id: string): string {
+  const full = path.resolve(Buffer.from(id, 'base64url').toString('utf8'))
+  const parent = path.dirname(full)
+  if (!config.busyDirs.some((d) => path.resolve(d) === parent) || ['', '.', '..'].includes(path.basename(full))) {
+    throw new Error('Not in ARM\'s working folders')
+  }
+  return full
+}
+
+/**
+ * Permanently delete a leftover from ARM's working folders. Refused while anything there is
+ * still changing: ARM may be ripping, or transcoding from the very files being deleted.
+ */
+export async function deleteWorkItem(id: string) {
+  const target = workItemPath(id)
+  const items = await listWorkItems()
+  const item = items.find((i) => i.path === target)
+  if (!item) throw new Error(`${target} is no longer in ARM's working folders.`)
+  const writing = items.filter((i) => !i.settled)
+  if (writing.length) {
+    throw new Error(`ARM is still writing ${writing.map((i) => `${i.area}/${i.name}`).join(', ')}. Try again once it has been unchanged for ${config.settleMinutes} minutes.`)
+  }
+  await fs.rm(target, { recursive: true, force: true })
+  return { deleted: target }
 }

@@ -6,17 +6,20 @@ type Props = {
   rate: number | null // bytes/s measured between the last two polls
   quietMs: number // time since anything in the folder changed, counted up between polls
   settleMs?: number // set for staging rips: they're offered for review once quiet this long
+  showTotal?: boolean // the folder's size and file count (off where a table already shows the size)
 }
 
 /** What's being written into a folder on the ripper, and (for staging) when it will be ready for review. */
-export function WriteMeter({ activity, rate, quietMs, settleMs }: Props) {
+export function WriteMeter({ activity, rate, quietMs, settleMs, showTotal = true }: Props) {
   const { writing, remainingMs, fraction } = settleStatus(quietMs, settleMs ?? 0, rate)
   const { latest } = activity
   return (
     <div className="meter">
-      <span className="muted">
-        {formatSize(activity.size)} in {activity.fileCount} file{activity.fileCount === 1 ? '' : 's'}
-      </span>
+      {showTotal && (
+        <span className="muted">
+          {formatSize(activity.size)} in {activity.fileCount} file{activity.fileCount === 1 ? '' : 's'}
+        </span>
+      )}
       {writing ? (
         <>
           <div className="bar indeterminate" role="progressbar" aria-label="Writing">
@@ -42,8 +45,8 @@ export function WriteMeter({ activity, rate, quietMs, settleMs }: Props) {
         </>
       ) : (
         <span className="meter-line">
-          <span className="file muted">Idle · last wrote {latest?.rel ?? '—'}</span>
-          <span className="num muted">{formatLength(quietMs / 1000)}</span>
+          <span className="file muted">Last wrote {latest?.rel ?? '—'}</span>
+          <span className="num muted">no change for {formatLength(quietMs / 1000)}</span>
         </span>
       )}
     </div>
