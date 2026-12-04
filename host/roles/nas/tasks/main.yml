@@ -65,3 +65,30 @@
   loop: "{{ nas_write_check.results }}"
   loop_control:
     label: "{{ item.item.path }}"
+
+# A share can go stale ("Stale file handle") when it changes on the NAS, and Linux never
+# recovers from that by itself. This timer remounts stale shares, and mounts any share that
+# isn't mounted (the NAS was down at boot), every minute.
+- name: Install the NAS watchdog script
+  ansible.builtin.template:
+    src: nas-watchdog.sh.j2
+    dest: /usr/local/sbin/nas-watchdog
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Install the NAS watchdog service and timer
+  ansible.builtin.copy:
+    src: "{{ item }}"
+    dest: /etc/systemd/system/{{ item }}
+    owner: root
+    group: root
+    mode: "0644"
+  loop: [nas-watchdog.service, nas-watchdog.timer]
+
+- name: Start the NAS watchdog timer
+  ansible.builtin.systemd_service:
+    name: nas-watchdog.timer
+    enabled: true
+    state: started
+    daemon_reload: true

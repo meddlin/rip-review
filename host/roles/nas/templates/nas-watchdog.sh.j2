@@ -1,0 +1,51 @@
+#!/bin/bash
+# {{ ansible_managed }}
+# Keeps rip-review's NAS shares mounted. Run every minute by nas-watchdog.timer.
+#
+# - A share that has gone stale ("Stale file handle": the NAS no longer recognises the share the
+#   VM mounted, for example after the share was recreated, restored or re-exported on the NAS)
+#   is unmounted and mounted again. Linux never recovers from that by itself.
+# - A share that isn't mounted (the NAS was down when the VM booted) is mounted.
+# - A share that is slow or unreachable is left alone: the NFS "hard" option makes it carry on
+#   by itself once the NAS answers again.
+#
+# Containers see the fresh mount without a restart, because rip-review mounts the shares with
+# rslave propagation. Its output goes to the journal: journalctl -u nas-watchdog
+# To unmount a share on purpose, stop this first: sudo systemctl stop nas-watchdog.timer
+set -u
+export LC_ALL=C   # so the error text below is in English
+
+shares=(
+{% for m in nas_mounts %}
+  {{ m.path | quote }}
+{% endfor %}
+)
+
+mount_share() {
+  if timeout -k 10 180 mount -- "$1"; then
+    echo "$1: mounted"
+  else
+    echo "$1: could not mount it, trying again in a minute" >&2
+  fi
+}
+
+for d in "${shares[@]}"; do
+  # findmnt reads the kernel's mount table, so it never touches the (possibly stale) share.
+  if ! findmnt -rn --mountpoint "$d" >/dev/null; then
+    echo "$d: not mounted"
+    mount_share "$d"
+    continue
+  fi
+  # Listing the share asks the NAS, so it fails when the share is stale.
+  err=$(timeout -k 10 60 ls -A -- "$d" 2>&1 >/dev/null) && continue
+  case $err in
+    *"Stale file handle"*)
+      echo "$d: stale file handle, remounting"
+      umount -f -l -- "$d"
+      mount_share "$d"
+      ;;
+    *)
+      echo "$d: not readable (${err:-timed out}), leaving it alone" >&2
+      ;;
+  esac
+done

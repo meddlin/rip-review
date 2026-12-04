@@ -79,6 +79,17 @@ describe('thumbnail', () => {
     expect(await thumbnail(file, 0.5)).not.toBe(out)
   })
 
+  it('makes a separate, larger frame when asked for a width', async () => {
+    const file = path.join(tmp.path, 'title_t01.mkv')
+    await makeFiles(tmp.path, ['title_t01.mkv'])
+    tools('1000')
+    const small = await thumbnail(file, 0.5)
+    const large = await thumbnail(file, 0.5, 1280)
+    expect(large).not.toBe(small)
+    expect(callsTo('ffmpeg')[0][1]).toContain('scale=320:-2')
+    expect(callsTo('ffmpeg')[1][1]).toContain('scale=1280:-2')
+  })
+
   it('assumes a minute when the length is unknown', async () => {
     const file = path.join(tmp.path, 'unknown.mkv')
     await makeFiles(tmp.path, ['unknown.mkv'])
