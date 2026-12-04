@@ -1,6 +1,6 @@
 # rip-review
 
-Web app for reviewing rips on the ripping VM before they are saved to the NAS: movies, TV and music, plus fixing what's already there. Built with [TanStack Start](https://tanstack.com/start) (React, TypeScript) and deployed by the `review_app` Ansible role as a Docker container. User guide: [`content/articles/ripping-vm.md`](../../content/articles/ripping-vm.md).
+Web app for reviewing rips on the ripping VM before they are saved to the NAS: movies, TV and music, plus fixing what's already there. Built with [TanStack Start](https://tanstack.com/start) (React, TypeScript) and runs as a Docker container on the VM, deployed by the `review_app` role of the [homelab ripping-vm playbook](https://github.com/meddlin/homelab/tree/main/ripping-vm). User guide: [`content/articles/ripping-vm.md`](https://github.com/meddlin/homelab/blob/main/content/articles/ripping-vm.md).
 
 ## How it's put together
 
@@ -19,8 +19,9 @@ Screenshots of every page: [`docs/screenshots/`](docs/screenshots/).
 ```bash
 npm install
 npm test            # unit tests
+npm run build       # also generates src/routeTree.gen.ts, which the type check needs
 npm run typecheck
-npm run build && npm start   # http://localhost:3000
+npm start           # http://localhost:3000
 ```
 
 The server shells out to `ffprobe`, `ffmpeg`, `rsync` (3.x, for `--info=progress2`), `findmnt` and `beet`, so run it in the Docker image for anything beyond the unit tests:
@@ -33,3 +34,14 @@ docker run --rm -p 3300:3000 --user 1001:1001 \
 ```
 
 Settings are environment variables; see `src/server/config.ts` (the role writes them to `/opt/rip-review/.env`).
+
+## Release
+
+GitHub Actions ([`.github/workflows/build.yml`](.github/workflows/build.yml)) runs the build, type check and tests on every push and pull request, then publishes the image to `ghcr.io/meddlin/rip-review`:
+
+- every push to `main`: tags `latest` and the commit SHA
+- a version tag (`git tag v0.2.0 && git push --tags`): tags `0.2.0` and the commit SHA
+
+To deploy, set `rip_review_version` in homelab's `ripping-vm/group_vars/all/main.yml` to the tag you want and run `ansible-playbook site.yml --tags review_app`.
+
+The image's beets version is `BEETS_VERSION` in the workflow (also the image label `rip-review.beets-version`). The VM's `review-rips` CLI shares the same beets library database, so when you change it, change `beets_version` in homelab to match.

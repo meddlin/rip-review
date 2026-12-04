@@ -1,0 +1,74 @@
+# Tests every push and pull request. On main and on version tags (v1.2.3) it also builds the
+# Docker image and publishes it to GitHub Container Registry:
+#   main   -> ghcr.io/<owner>/rip-review:latest and :<commit sha>
+#   v1.2.3 -> ghcr.io/<owner>/rip-review:1.2.3 and :<commit sha>
+# The homelab ripping-vm playbook pulls the tag set in its rip_review_version variable.
+# Check for newer major versions of the actions below occasionally.
+name: build-and-push
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+
+env:
+  # beets version baked into the image. The VM's review-rips CLI shares the same beets library
+  # database, so homelab's `beets_version` (ripping-vm/group_vars/all/main.yml) must match this.
+  BEETS_VERSION: "2.8.0"
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      # The build generates src/routeTree.gen.ts, which the type check needs.
+      - run: npm run build
+      - run: npm run typecheck
+      - run: npm test
+
+  publish:
+    needs: test
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      # Image names must be lowercase; this lowercases owner/repo for you.
+      - name: Lowercase image name
+        run: echo "IMAGE=ghcr.io/${GITHUB_REPOSITORY,,}" >> "$GITHUB_ENV"
+
+      - name: Image tags
+        id: meta
+        uses: docker/metadata-action@v5
+        with:
+          images: ${{ env.IMAGE }}
+          tags: |
+            type=raw,value=latest,enable={{is_default_branch}}
+            type=semver,pattern={{version}}
+            type=sha,format=long,prefix=
+
+      - uses: docker/build-push-action@v6
+        with:
+          context: .
+          push: true
+          build-args: BEETS_VERSION=${{ env.BEETS_VERSION }}
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
