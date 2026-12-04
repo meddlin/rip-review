@@ -9,7 +9,7 @@ export function TaskPanel() {
   const router = useRouter()
   const [tasks, setTasks] = useState<Task[]>([])
   const [dismissed, setDismissed] = useState<Set<number>>(new Set())
-  const lastActive = useRef(0)
+  const lastFinished = useRef<number | null>(null)
 
   useEffect(() => {
     let stop = false
@@ -18,10 +18,11 @@ export function TaskPanel() {
         const t = await getTasks()
         if (stop) return
         setTasks(t)
-        const active = t.filter((x) => x.status === 'running' || x.status === 'queued').length
-        // A task just finished: refresh the page's data so saved rips disappear from lists
-        if (active < lastActive.current) void router.invalidate()
-        lastActive.current = active
+        // A task finished since the last look (even one that started and ended between two looks,
+        // like renaming files in the library): refresh the page's data so lists show the result
+        const finished = Math.max(0, ...t.map((x) => x.finishedAt ?? 0))
+        if (lastFinished.current !== null && finished > lastFinished.current) void router.invalidate()
+        lastFinished.current = finished
       } catch {}
     }
     void tick()

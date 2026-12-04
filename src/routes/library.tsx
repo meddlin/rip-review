@@ -104,14 +104,26 @@ function NameForm({ name, onSave, busy }: { name: string; busy: boolean; onSave:
   )
 }
 
-function MovieRow({ movie }: { movie: { name: string; files: string[] } }) {
+/** Video files not named after the folder, e.g. ARM's "title_t03.mkv" saved as they were ripped. */
+function unsortedFiles(movie: { name: string; files: string[] }) {
+  const p = parseFolderName(movie.name)
+  const stem = p.year ? `${p.title} (${p.year})` : p.title
+  return movie.files.filter((f) => !f.startsWith(stem) || /_t\d+\.[^.]+$/.test(f))
+}
+
+function MovieRow({ movie }: { movie: { name: string; files: string[]; reviewId: string } }) {
   const [open, setOpen] = useState(false)
   const { act, error, busy } = useAction()
+  const unsorted = unsortedFiles(movie)
   return (
     <div className="panel" style={{ padding: '0.6rem 0.8rem', marginBottom: '0.5rem' }}>
       <div className="row">
         <strong style={{ flex: 1 }}>{movie.name}</strong>
-        <span className="muted">{movie.files.join(', ')}</span>
+        {unsorted.length > 0 && <span className="badge warn">{unsorted.length} unsorted title(s)</span>}
+        <span className="muted">{movie.files.length > 4 ? `${movie.files.length} video files` : movie.files.join(', ')}</span>
+        <Link to="/video/$id" params={{ id: movie.reviewId }} className="button small" title="Look it up on TMDb and TheDiscDB, mark the main feature and bonus features, and rename the files in place">
+          Review titles
+        </Link>
         <button className="small" onClick={() => setOpen(!open)}>
           {open ? 'Close' : 'Edit'}
         </button>

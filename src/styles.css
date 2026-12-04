@@ -67,7 +67,7 @@ button, .button { font: inherit; padding: 0.4rem 0.8rem; border-radius: 6px; bor
 button.primary, .button.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-text); }
 button.danger { color: var(--bad-text); border-color: currentColor; }
 button:disabled { opacity: 0.5; cursor: not-allowed; }
-button.small { padding: 0.15rem 0.45rem; font-size: 0.85rem; }
+button.small, .button.small { padding: 0.15rem 0.45rem; font-size: 0.85rem; }
 input, select { font: inherit; padding: 0.35rem 0.5rem; border-radius: 6px; border: 1px solid var(--border); background: var(--bg); color: var(--text); }
 input[type='checkbox'] { width: auto; }
 label { display: flex; flex-direction: column; gap: 0.2rem; font-size: 0.9rem; color: var(--muted); }
