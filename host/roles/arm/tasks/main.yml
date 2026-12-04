@@ -97,6 +97,7 @@
       OMDB_API_KEY: '"{{ omdb_api_key }}"'
       TMDB_API_KEY: '"{{ tmdb_api_key }}"'
       MINLENGTH: '"{{ arm_min_length }}"'               # keep bonus features (ARM default: 600)
+      SKIP_TRANSCODE: "{{ arm_skip_transcode | bool | lower }}"   # true: keep MakeMKV's .mkv as ripped
       MANUAL_WAIT: "{{ arm_manual_wait | lower }}"
       MANUAL_WAIT_TIME: "{{ arm_manual_wait_time }}"
       GET_AUDIO_TITLE: '"musicbrainz"'

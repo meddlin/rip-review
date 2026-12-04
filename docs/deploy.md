@@ -34,6 +34,7 @@ The image is `ghcr.io/meddlin/rip-review` (public). It contains the app, beets, 
    |---|---|---|
    | `COMPLETED_PATH` (`arm.yaml`) | `/home/arm/media/completed/` | Finished movie/TV rips wait here (in `movies/`, `tv/`, `unidentified/`) |
    | `MINLENGTH` (`arm.yaml`) | about `120` | Rips titles of 2 minutes or more, so bonus features are kept (ARM's default, 600, skips most of them) |
+   | `SKIP_TRANSCODE` (`arm.yaml`) | `true` (recommended) | Keeps MakeMKV's `.mkv` files as ripped: full quality, 4K stays 4K. ARM's default (`false`) re-encodes with HandBrake, scaling Blu-rays and 4K UHDs down to 1080p30. rip-review works either way |
    | `OUTPUTTYPE` (`abcde.conf`) | `flac` | CDs are ripped to FLAC (ARM's default is Ogg Vorbis) |
    | `OUTPUTDIR` (`abcde.conf`) | `/home/arm/music/` | CD rips wait here |
    | `ACTIONS` (`abcde.conf`) | no `playlist` | No `.m3u` files left in staging |
@@ -61,7 +62,7 @@ cd rip-review/host
    | `base` | Installs qemu-guest-agent, lsscsi, python3. Sets the timezone. Creates the `arm` user and group (UID/GID 1001, in `cdrom` and `video`, no password login) |
    | `nas` | Installs the NFS or SMB client, mounts the four shares at `/mnt/nas/...` and adds them to `/etc/fstab` (`nofail`), then checks the `arm` user can write to each one |
    | `docker` | Installs Docker Engine and the compose plugin from Docker's apt repository |
-   | `arm` | Creates ARM's folders under `/home/arm`, writes `/opt/arm-docker/compose.yml` and starts ARM, then sets the ARM and abcde settings listed above (plus the metadata provider and API key, manual-wait time, `extras` folder name, eject when done) |
+   | `arm` | Creates ARM's folders under `/home/arm`, writes `/opt/arm-docker/compose.yml` and starts ARM, then sets the ARM and abcde settings listed above (plus the metadata provider and API key, manual-wait time, `extras` folder name, eject when done). `arm_skip_transcode` (default `true`) sets `SKIP_TRANSCODE` |
    | `rip_review` | Copies `deploy/` to `/opt/rip-review`, creates `.env` from `.env.example` on the first run and writes your settings into it, and starts rip-review (and Picard, if `picard_enabled`) |
 
 4. **At the end** it prints the addresses and what's left to do by hand: change ARM's `admin` / `password` login, and turn off renaming in Picard. If no optical drive was found, it says so.

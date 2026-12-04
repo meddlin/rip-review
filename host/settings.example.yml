@@ -38,6 +38,11 @@ picard_enabled: true
 # --- ARM ------------------------------------------------------------------------------------
 # Optical drives to give ARM. On the VM, `lsscsi -g` lists them (the /dev/sr* column).
 arm_drives: [/dev/sr0]
+# true: keep MakeMKV's .mkv files exactly as ripped (no re-encoding, full quality, 4K stays 4K;
+#       a Blu-ray is roughly 20-50 GB, a 4K UHD 50-100 GB).
+# false: re-encode with HandBrake (ARM's default presets scale Blu-rays and 4K UHDs down to
+#        1080p30 and DVDs to 720p30; much smaller files, slower rips).
+arm_skip_transcode: true
 # ARM's movie title lookup: tmdb (uses tmdb_api_key above) or omdb (needs omdb_api_key).
 arm_metadata_provider: tmdb
 omdb_api_key: ""

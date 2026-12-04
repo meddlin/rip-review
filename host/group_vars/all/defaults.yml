@@ -17,6 +17,7 @@ picard_enabled: true
 arm_drives: [/dev/sr0]
 arm_metadata_provider: tmdb
 omdb_api_key: ""
+arm_skip_transcode: true
 
 # --- arm user (fixed by rip-review: its container runs as 1001:1001) ---
 arm_uid: 1001
