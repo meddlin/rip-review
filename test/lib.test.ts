@@ -3,12 +3,15 @@ import {
   cleanName,
   findDuplicates,
   folderName,
+  formatLength,
+  formatSize,
   guessRoles,
   normalizeTitle,
   parseEpisode,
   parseFolderName,
   parseMbid,
   parseRsyncProgress,
+  pad,
   trackFit,
 } from '../src/lib/media'
 import { planVideoSave, type VideoSaveInput } from '../src/lib/plan'
@@ -221,5 +224,154 @@ describe('planVideoSave: names and explicit episode numbers', () => {
       files: [{ rel: 'a.mkv', role: 'episode', episode: 3 }, { rel: 'b.mkv', role: 'episode', episode: 3, name: 'x' }],
     })
     expect(p.errors).toContain('Two titles have the same episode number.')
+  })
+})
+
+describe('guessRoles: edge cases', () => {
+  it('treats a TV disc with fewer than two measurable titles as all episodes', () => {
+    expect(guessRoles([1300, null], 'tv')).toEqual(['episode', 'episode'])
+    expect(guessRoles([], 'tv')).toEqual([])
+  })
+  it('keeps titles of unknown length as episodes', () => {
+    expect(guessRoles([1320, null, 1300, 1310], 'tv')).toEqual(['episode', 'episode', 'episode', 'episode'])
+  })
+})
+
+describe('names: edge cases', () => {
+  it('reads tmdbid tags in any case and with "="', () => {
+    expect(parseFolderName('Heat (1995) [TMDBID=949]')).toEqual({ title: 'Heat', year: '1995', tmdbId: '949' })
+  })
+  it('only takes a year from the end of the name', () => {
+    expect(parseFolderName('Blade Runner 2049 (2017)')).toEqual({ title: 'Blade Runner 2049', year: '2017', tmdbId: null })
+    expect(parseFolderName('1917')).toEqual({ title: '1917', year: '', tmdbId: null })
+  })
+  it('drops only a leading article', () => {
+    expect(normalizeTitle("A Bug's Life")).toBe('bug s life')
+    expect(normalizeTitle('Into the Wild')).toBe('into the wild')
+  })
+  it('parses lower-case and three-digit episode numbers', () => {
+    expect(parseEpisode('show - s02e10.mkv')).toEqual({ season: 2, episode: 10 })
+    expect(parseEpisode('Show - S01E105 - Name.mkv')).toEqual({ season: 1, episode: 105 })
+  })
+})
+
+describe('findDuplicates: edge cases', () => {
+  const lib = [
+    { name: 'Heat (1995) [tmdbid-949]', title: 'Heat', year: '1995', tmdbId: '949' },
+    { name: 'Heat (1986)', title: 'Heat', year: '1986', tmdbId: null },
+  ]
+  it('a different TMDb id is a different movie, even with the same title', () => {
+    expect(findDuplicates(lib, { title: 'Heat', year: '1995', tmdbId: '12345' })).toEqual([])
+  })
+  it('falls back to title and year for entries without a TMDb id', () => {
+    expect(findDuplicates(lib, { title: 'Heat', year: '1986', tmdbId: '11111' }).map((e) => e.name)).toEqual(['Heat (1986)'])
+  })
+  it('matches nothing without a title or id', () => {
+    expect(findDuplicates(lib, { title: '', year: '', tmdbId: null })).toEqual([])
+  })
+})
+
+describe('misc parsing: edge cases', () => {
+  it('reads rsync progress with unit suffixes and caps it at 100', () => {
+    expect(parseRsyncProgress('      1.23G 100%   95.12MB/s    0:00:12')).toBe(100)
+    expect(parseRsyncProgress('          0   0%    0.00kB/s    0:00:00')).toBe(0)
+    expect(parseRsyncProgress('      1,000 120%')).toBe(100)
+  })
+  it('lower-cases MusicBrainz ids and ignores surrounding space', () => {
+    expect(parseMbid('  14DA9257-D8AA-374B-9D9A-59435947AFB5  ')).toBe('14da9257-d8aa-374b-9d9a-59435947afb5')
+  })
+  it('ignores release tracks of unknown length', () => {
+    expect(trackFit([100, 200, 300], [101, null, 297])).toEqual({ countMatches: true, avgDiff: 2 })
+    expect(trackFit([100], [null])).toEqual({ countMatches: true, avgDiff: null })
+    expect(trackFit([], [])).toEqual({ countMatches: true, avgDiff: null })
+  })
+})
+
+describe('formatting', () => {
+  it('formats lengths', () => {
+    expect(formatLength(null)).toBe('?')
+    expect(formatLength(undefined)).toBe('?')
+    expect(formatLength(Number.NaN)).toBe('?')
+    expect(formatLength(0)).toBe('0:00')
+    expect(formatLength(59.6)).toBe('1:00')
+    expect(formatLength(1398)).toBe('23:18')
+    expect(formatLength(3600)).toBe('1h00m')
+    expect(formatLength(10227)).toBe('2h50m')
+  })
+  it('formats sizes', () => {
+    expect(formatSize(0)).toBe('0 B')
+    expect(formatSize(1023)).toBe('1023 B')
+    expect(formatSize(1536)).toBe('1.5 KB')
+    expect(formatSize(25 * 1024 ** 3)).toBe('25.0 GB')
+    expect(formatSize(3 * 1024 ** 5)).toBe('3072.0 TB')
+  })
+  it('pads numbers', () => {
+    expect(pad(5)).toBe('05')
+    expect(pad(12)).toBe('12')
+    expect(pad(7, 3)).toBe('007')
+  })
+})
+
+describe('planVideoSave: validation', () => {
+  const movie = (over: Partial<VideoSaveInput> = {}): VideoSaveInput => ({
+    type: 'movie', title: 'Heat', year: '1995', tmdbId: null, includeTmdbId: false,
+    files: [{ rel: 'Heat (1995).mkv', role: 'main' }], ...over,
+  })
+  const tv = (over: Partial<VideoSaveInput> = {}): VideoSaveInput => ({
+    type: 'tv', title: 'Show', year: '', tmdbId: null, includeTmdbId: false, season: 1,
+    files: [{ rel: 'title_t00.mkv', role: 'episode', order: 0 }], ...over,
+  })
+
+  it('needs a title that survives cleaning', () => {
+    expect(planVideoSave(movie({ title: '  ' })).errors).toContain('Set a title.')
+    expect(planVideoSave(movie({ title: '???' })).errors).toContain('Set a title.')
+  })
+  it('needs a 4-digit year (or none)', () => {
+    expect(planVideoSave(movie({ year: '95' })).errors).toContain('Year must be 4 digits.')
+    expect(planVideoSave(movie({ year: '' })).errors).toEqual([])
+  })
+  it('names a movie without a year or id', () => {
+    const p = planVideoSave(movie({ year: '', includeTmdbId: true, files: [{ rel: 'x.mkv', role: 'main' }] }))
+    expect(p.folder).toBe('Heat')
+    expect(p.moves).toEqual([{ rel: 'x.mkv', dest: 'Heat/Heat.mkv' }])
+  })
+  it('keeps the file extension, lower-cased, and defaults to .mkv', () => {
+    expect(planVideoSave(movie({ files: [{ rel: 'HEAT.MP4', role: 'main' }] })).moves[0].dest).toBe('Heat (1995)/Heat (1995).mp4')
+    expect(planVideoSave(movie({ files: [{ rel: 'title_t00', role: 'main' }] })).moves[0].dest).toBe('Heat (1995)/Heat (1995).mkv')
+  })
+  it('spots clashing names regardless of case', () => {
+    const p = planVideoSave(movie({
+      files: [{ rel: 'Heat (1995).mkv', role: 'main' }, { rel: 'a/X.mkv', role: 'extra' }, { rel: 'b/x.mkv', role: 'extra' }],
+    }))
+    expect(p.errors).toContain('Two titles would be saved to the same file name.')
+  })
+  it('checks season and first episode numbers', () => {
+    expect(planVideoSave(tv({ season: -1 })).errors).toContain('Season must be 0 or more.')
+    expect(planVideoSave(tv({ firstEpisode: 0 })).errors).toContain('First episode must be 1 or more.')
+    expect(planVideoSave(tv({ files: [{ rel: 'a.mkv', role: 'episode', episode: 0 }] })).errors).toContain('Episode numbers must be 1 or more.')
+  })
+  it('needs at least one episode on a TV disc', () => {
+    expect(planVideoSave(tv({ files: [{ rel: 'a.mkv', role: 'extra' }] })).errors).toContain('Mark at least one title as an episode.')
+  })
+  it('files season 0 as specials', () => {
+    expect(planVideoSave(tv({ season: 0 })).moves[0].dest).toBe('Show/Season 00/Show - S00E01.mkv')
+  })
+  it('widens episode numbers past 99', () => {
+    const p = planVideoSave(tv({
+      files: [
+        { rel: 'a.mkv', role: 'episode', episode: 99 },
+        { rel: 'b.mkv', role: 'episode', episode: 100 },
+        { rel: 'c.mkv', role: 'extra' },
+      ],
+    }))
+    expect(p.moves.map((m) => m.dest)).toEqual([
+      'Show/Season 01/Show - S01E099.mkv',
+      'Show/Season 01/Show - S01E100.mkv',
+      'Show/extras/S01 (E099-E100) c.mkv',
+    ])
+  })
+  it('files a "main" title on a TV disc as an extra', () => {
+    const p = planVideoSave(tv({ files: [{ rel: 'title_t00.mkv', role: 'episode', order: 0 }, { rel: 'title_t05.mkv', role: 'main' }] }))
+    expect(p.moves[1].dest).toBe('Show/extras/S01 (E01-E01) title_t05.mkv')
   })
 })

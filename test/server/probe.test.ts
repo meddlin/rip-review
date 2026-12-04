@@ -1,0 +1,96 @@
+import { promises as fs } from 'node:fs'
+import path from 'node:path'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { makeFiles, useTempDir } from '../helpers'
+
+const config = vi.hoisted(() => ({ stateDir: '' }))
+vi.mock('../../src/server/config', () => ({ config }))
+// ffprobe and ffmpeg are replaced; file checks stay real
+const proc = vi.hoisted(() => ({ run: vi.fn() }))
+vi.mock('../../src/server/util', async (importOriginal) => ({ ...(await importOriginal<typeof import('../../src/server/util')>()), ...proc }))
+
+import { probe, thumbnail } from '../../src/server/probe'
+
+const tmp = useTempDir()
+const ffprobeSays = (format: unknown) => ({ code: 0, stdout: JSON.stringify({ format }), stderr: '' })
+const callsTo = (cmd: string) => proc.run.mock.calls.filter((c) => c[0] === cmd)
+
+beforeEach(() => {
+  config.stateDir = path.join(tmp.path, 'state')
+  proc.run.mockReset()
+})
+
+describe('probe', () => {
+  it('returns nothing for a missing file, without running ffprobe', async () => {
+    expect(await probe(path.join(tmp.path, 'missing.flac'))).toEqual({ duration: null, tags: {} })
+    expect(proc.run).not.toHaveBeenCalled()
+  })
+
+  it('reads the length and lower-cases tag names', async () => {
+    const file = path.join(tmp.path, 'money.flac')
+    await makeFiles(tmp.path, ['money.flac'])
+    proc.run.mockResolvedValue(ffprobeSays({ duration: '382.4', tags: { TITLE: 'Money', Track: '6', ALBUM_ARTIST: 'Pink Floyd' } }))
+    expect(await probe(file)).toEqual({ duration: 382.4, tags: { title: 'Money', track: '6', album_artist: 'Pink Floyd' } })
+    expect(proc.run).toHaveBeenCalledWith('ffprobe', ['-v', 'error', '-show_entries', 'format=duration:format_tags', '-of', 'json', file], { timeoutMs: 60_000 })
+  })
+
+  it('copes with ffprobe failing or not knowing the length', async () => {
+    await makeFiles(tmp.path, ['broken.mkv', 'stream.ts'])
+    proc.run.mockResolvedValueOnce({ code: 1, stdout: '', stderr: 'Invalid data found' })
+    expect(await probe(path.join(tmp.path, 'broken.mkv'))).toEqual({ duration: null, tags: {} })
+    proc.run.mockResolvedValueOnce(ffprobeSays({ duration: 'N/A' }))
+    expect(await probe(path.join(tmp.path, 'stream.ts'))).toEqual({ duration: null, tags: {} })
+  })
+
+  it('remembers results until the file changes', async () => {
+    const file = path.join(tmp.path, 'title_t00.mkv')
+    await makeFiles(tmp.path, { 'title_t00.mkv': 'a' })
+    proc.run.mockResolvedValue(ffprobeSays({ duration: '1398' }))
+    await probe(file)
+    await probe(file)
+    expect(proc.run).toHaveBeenCalledTimes(1)
+    await fs.appendFile(file, 'more')
+    await probe(file)
+    expect(proc.run).toHaveBeenCalledTimes(2)
+  })
+})
+
+describe('thumbnail', () => {
+  /** ffprobe reports `duration`; ffmpeg writes the frame (or fails). */
+  function tools(duration: string | undefined, ffmpegWorks = true) {
+    proc.run.mockImplementation(async (cmd: string, args: string[]) => {
+      if (cmd === 'ffprobe') return ffprobeSays({ duration })
+      if (!ffmpegWorks) return { code: 1, stdout: '', stderr: 'error' }
+      await fs.writeFile(args[args.length - 1], 'jpeg')
+      return { code: 0, stdout: '', stderr: '' }
+    })
+  }
+
+  it('grabs a frame part-way through and caches it on disk', async () => {
+    const file = path.join(tmp.path, 'title_t00.mkv')
+    await makeFiles(tmp.path, ['title_t00.mkv'])
+    tools('1000')
+    const out = await thumbnail(file, 0.25)
+    expect(out).toMatch(new RegExp(`^${path.join(config.stateDir, 'thumbs').replace(/[\\^$.*+?()[\]{}|]/g, '\\$&')}/[0-9a-f]{40}\\.jpg$`))
+    const args = callsTo('ffmpeg')[0][1] as string[]
+    expect(args.slice(0, 6)).toEqual(['-v', 'error', '-ss', '250.0', '-i', file])
+    expect(await thumbnail(file, 0.25)).toBe(out)
+    expect(callsTo('ffmpeg')).toHaveLength(1)
+    expect(await thumbnail(file, 0.5)).not.toBe(out)
+  })
+
+  it('assumes a minute when the length is unknown', async () => {
+    const file = path.join(tmp.path, 'unknown.mkv')
+    await makeFiles(tmp.path, ['unknown.mkv'])
+    tools(undefined)
+    await thumbnail(file, 0.5)
+    expect(callsTo('ffmpeg')[0][1]).toContain('30.0')
+  })
+
+  it('returns null when ffmpeg fails', async () => {
+    const file = path.join(tmp.path, 'bad.mkv')
+    await makeFiles(tmp.path, ['bad.mkv'])
+    tools('100', false)
+    expect(await thumbnail(file, 0.5)).toBeNull()
+  })
+})

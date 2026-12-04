@@ -9,6 +9,7 @@ Web app for reviewing rips on the ripping VM before they are saved to the NAS: m
 - `src/server/`: staging scan, NAS library and safe file moves (`library.ts`), ARM job list and database (`arm.ts`, `armdb.ts`), TMDb, MusicBrainz, TheDiscDB (`discdb.ts`), beets, background task queue, sqlite save history.
 - `src/lib/discdb.ts`: matches a rip's titles to a TheDiscDB disc (by length, using MakeMKV's title order to tell same-length titles apart) and turns the match into roles, names, Jellyfin extras folders and episode numbers. Tested against real TheDiscDB data in `test/fixtures/`.
 - `src/lib/`: pure naming and planning logic shared by the browser and server (`media.ts`, `plan.ts`). Unit-tested in `test/`.
+- `test/`: unit tests (vitest). `test/server/` covers the server modules against temporary folders and real sqlite, with `fetch`, the `config` module and the external programs (`ffprobe`, `ffmpeg`, `rsync`, `findmnt`, `beet`) mocked, so the tests need none of them installed. The server functions in `fns.ts` and the pages have no unit tests.
 
 beets does the music filing. The app always passes the release the user picked (`beet import -S <mbid>` with a small config overlay), so beets never prompts.
 
@@ -18,7 +19,7 @@ Screenshots of every page: [`docs/screenshots/`](docs/screenshots/).
 
 ```bash
 npm install
-npm test            # unit tests
+npm test            # unit tests (npx vitest to re-run on save)
 npm run build       # also generates src/routeTree.gen.ts, which the type check needs
 npm run typecheck
 npm start           # http://localhost:3000
@@ -37,7 +38,7 @@ Settings are environment variables; see `src/server/config.ts` (the role writes 
 
 ## Release
 
-GitHub Actions ([`.github/workflows/build.yml`](.github/workflows/build.yml)) runs the build, type check and tests on every push and pull request, then publishes the image to `ghcr.io/meddlin/rip-review`:
+GitHub Actions ([`.github/workflows/build.yml`](.github/workflows/build.yml)) runs two checks on every push and pull request, **Unit tests** (`npm test`) and **Build and type check**, then, once both pass, publishes the image to `ghcr.io/meddlin/rip-review`:
 
 - every push to `main`: tags `latest` and the commit SHA
 - a version tag (`git tag v0.2.0 && git push --tags`): tags `0.2.0` and the commit SHA

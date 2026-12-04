@@ -12,5 +12,5 @@ export default defineConfig({
     // react's vite plugin must come after start's vite plugin
     viteReact(),
   ],
-  test: { include: ['test/**/*.test.ts'] },
+  // Unit test settings are in vitest.config.ts
 } as any)
