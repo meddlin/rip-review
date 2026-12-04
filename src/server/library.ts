@@ -55,6 +55,38 @@ export function nextEpisode(show: ShowEntry | undefined, season: number) {
 
 const NETWORK_FS = new Set(['nfs', 'nfs4', 'cifs', 'smb3'])
 
+// Linux's ESTALE. libuv has no name for it, so Node reports it as "Unknown system error -116".
+const ESTALE = -116
+
+/**
+ * True when an error, or rsync's error output, says a NAS share has gone stale: the NAS no
+ * longer recognises the share the VM mounted (it was recreated, restored or re-exported there).
+ * Linux doesn't recover from that by itself; the share has to be mounted again.
+ */
+function isStale(e: unknown) {
+  if (typeof e === 'string') return /stale file handle/i.test(e)
+  const err = e as { code?: string; errno?: number; message?: string } | null
+  return err?.code === 'ESTALE' || err?.errno === ESTALE || /stale file handle/i.test(err?.message ?? '')
+}
+
+function staleMessage(share: string) {
+  return (
+    `The NAS share ${share} has gone stale: it changed on the NAS, so the VM has to mount it again. ` +
+    `On a VM set up with setup.sh this happens by itself within a minute; then try again. ` +
+    `If it doesn't, run "sudo umount -f -l ${share} && sudo mount ${share}" on the VM.`
+  )
+}
+
+/** The configured NAS share that holds a path (the folder itself if it's in none of them). */
+function shareOf(p: string) {
+  const shares = [config.musicFlacDir, config.musicMp3Dir, config.moviesDir, config.tvDir].filter(Boolean)
+  const inside = shares.filter((s) => {
+    const rel = path.relative(s, p)
+    return rel !== '' && !rel.startsWith('..') && !path.isAbsolute(rel)
+  })
+  return inside.sort((a, b) => b.length - a.length)[0] ?? path.dirname(p)
+}
+
 /** Problems with destination folders (not mounted, unreachable). Empty list = OK. */
 export async function mountProblems(dests: string[]) {
   const problems: string[] = []
@@ -62,7 +94,7 @@ export async function mountProblems(dests: string[]) {
     try {
       await fs.readdir(d)
     } catch (e: any) {
-      problems.push(`${d} is not reachable (${e.code ?? e.message}).`)
+      problems.push(isStale(e) ? staleMessage(d) : `${d} is not reachable (${e.code ?? e.message}).`)
       continue
     }
     if (!config.requireNetworkMount) continue
@@ -75,12 +107,19 @@ export async function mountProblems(dests: string[]) {
 
 /** Copy one file to the NAS with progress, then delete the source. */
 export async function moveFile(src: string, dest: string, onProgress: (pct: number) => void) {
-  await fs.mkdir(path.dirname(dest), { recursive: true })
+  try {
+    await fs.mkdir(path.dirname(dest), { recursive: true })
+  } catch (e) {
+    if (isStale(e)) throw new Error(staleMessage(shareOf(dest)))
+    throw e
+  }
   const r = await runStreaming('rsync', ['-t', '--info=progress2', '--remove-source-files', src, dest], (line) => {
     const pct = parseRsyncProgress(line)
     if (pct !== null) onProgress(pct)
   })
-  if (r.code !== 0) throw new Error(`rsync failed (${r.code}): ${r.stderr.trim().slice(-500)}`)
+  if (r.code === 0) return
+  if (isStale(r.stderr)) throw new Error(staleMessage(shareOf(dest)))
+  throw new Error(`rsync failed (${r.code}): ${r.stderr.trim().slice(-500)}`)
 }
 
 /** Rename inside one library root (movies or tv), refusing to leave it or overwrite. */

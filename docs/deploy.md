@@ -26,7 +26,7 @@ The image is `ghcr.io/meddlin/rip-review` (public). It contains the app, beets, 
    | `MOVIES_DIR` | `/mnt/nas/movies` | Movies, Jellyfin/Plex layout |
    | `TV_DIR` | `/mnt/nas/tv` | TV, `Show (Year)/Season 01/Show - S01E01.mkv` |
 
-   UID 1001 must be able to write to each share. rip-review refuses to save anything unless the destination is a mounted network share (NFS or SMB), so an unmounted share never fills the host's disk. Mount them with `nofail` in `/etc/fstab` so the host still boots when the NAS is down; the container sees a share that's mounted after it starts.
+   UID 1001 must be able to write to each share. rip-review refuses to save anything unless the destination is a mounted network share (NFS or SMB), so an unmounted share never fills the host's disk. Mount them with `nofail` in `/etc/fstab` so the host still boots when the NAS is down; the container sees a share that's mounted after it starts. If a share changes on the NAS (it's recreated, restored from a snapshot or re-exported), the host's mount goes stale ("Stale file handle") and stays broken until it's unmounted and mounted again; `setup.sh` installs a watchdog that does this (see the `nas` part below).
 3. **Docker Engine and the compose plugin** (from Docker's apt repository; ARM doesn't work with the snap version).
 4. **ARM**, configured to stage rips on the host instead of writing straight to the NAS:
 
@@ -60,7 +60,7 @@ cd rip-review/host
    | Part (`--tags`) | What it does on the VM |
    |---|---|
    | `base` | Installs qemu-guest-agent, lsscsi, python3. Sets the timezone. Creates the `arm` user and group (UID/GID 1001, in `cdrom` and `video`, no password login) |
-   | `nas` | Installs the NFS or SMB client, mounts the four shares at `/mnt/nas/...` and adds them to `/etc/fstab` (`nofail`), then checks the `arm` user can write to each one |
+   | `nas` | Installs the NFS or SMB client, mounts the four shares at `/mnt/nas/...` and adds them to `/etc/fstab` (`nofail`), then checks the `arm` user can write to each one. Installs `nas-watchdog.timer`, which every minute remounts a share that has gone stale and mounts one that isn't mounted (the NAS was down at boot). Its log: `journalctl -u nas-watchdog`. To unmount a share on purpose, first run `sudo systemctl stop nas-watchdog.timer` |
    | `docker` | Installs Docker Engine and the compose plugin from Docker's apt repository |
    | `arm` | Creates ARM's folders under `/home/arm`, writes `/opt/arm-docker/compose.yml` and starts ARM, then sets the ARM and abcde settings listed above (plus the metadata provider and API key, manual-wait time, `extras` folder name, eject when done). `arm_skip_transcode` (default `true`) sets `SKIP_TRANSCODE` |
    | `rip_review` | Copies `deploy/` to `/opt/rip-review`, creates `.env` from `.env.example` on the first run and writes your settings into it, and starts rip-review (and Picard, if `picard_enabled`) |
