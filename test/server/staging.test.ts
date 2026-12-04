@@ -1,0 +1,121 @@
+import { promises as fs } from 'node:fs'
+import path from 'node:path'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { backdate, makeFiles, useTempDir } from '../helpers'
+
+const config = vi.hoisted(() => ({ completed: '', musicStaging: '', busyDirs: [] as string[], settleMinutes: 10 }))
+vi.mock('../../src/server/config', () => ({ config }))
+const { probe } = vi.hoisted(() => ({ probe: vi.fn() }))
+vi.mock('../../src/server/probe', () => ({ probe }))
+
+import { armBusyOnDisk, listAlbumRips, listVideoRips, readAlbum, videoFiles } from '../../src/server/staging'
+
+const tmp = useTempDir()
+const decode = (id: string) => Buffer.from(id, 'base64url').toString('utf8')
+
+beforeEach(() => {
+  config.completed = path.join(tmp.path, 'completed')
+  config.musicStaging = path.join(tmp.path, 'music')
+  config.busyDirs = [path.join(tmp.path, 'raw'), path.join(tmp.path, 'transcode')]
+  probe.mockReset()
+})
+
+describe('listVideoRips', () => {
+  it('lists rip folders by kind, with size, video count and whether they have settled', async () => {
+    await makeFiles(config.completed, {
+      'movies/Heat (1995)/Heat (1995).mkv': 'x'.repeat(100),
+      'movies/Heat (1995)/extras/title_t01.mkv': 'x'.repeat(20),
+      'movies/Heat (1995)/notes.log': 'x'.repeat(5),
+      'movies/.partial/title_t00.mkv': '',
+      'tv/Avatar Disc 2/title_t00.mkv': '',
+      'unidentified/DISC_1/title_t00.mkv': '',
+      'other/ignored/title_t00.mkv': '',
+    })
+    await backdate(path.join(config.completed, 'movies/Heat (1995)'), 60)
+
+    const rips = await listVideoRips()
+    expect(rips.map((r) => [r.kind, r.name, decode(r.id), r.settled])).toEqual([
+      ['movies', 'Heat (1995)', 'movies/Heat (1995)', true],
+      ['tv', 'Avatar Disc 2', 'tv/Avatar Disc 2', false],
+      ['unidentified', 'DISC_1', 'unidentified/DISC_1', false],
+    ])
+    expect(rips[0]).toMatchObject({ folder: path.join(config.completed, 'movies/Heat (1995)'), size: 125, videoCount: 2 })
+  })
+  it('returns nothing when staging is empty', async () => {
+    expect(await listVideoRips()).toEqual([])
+  })
+})
+
+describe('videoFiles', () => {
+  it('lists video files relative to the rip, with / separators, in natural order', async () => {
+    const folder = path.join(tmp.path, 'rip')
+    await makeFiles(folder, ['Heat (1995).mkv', 'extras/title_t10.mkv', 'extras/title_t2.mkv', 'cover.jpg'])
+    expect(await videoFiles(folder)).toEqual(['extras/title_t2.mkv', 'extras/title_t10.mkv', 'Heat (1995).mkv'])
+  })
+})
+
+describe('listAlbumRips', () => {
+  it('finds every folder of tracks, skipping abcde work folders, hidden folders and loose files', async () => {
+    await makeFiles(config.musicStaging, [
+      'Pink Floyd/The Wall/01 - In the Flesh.flac',
+      'Pink Floyd/The Wall/02 - The Thin Ice.flac',
+      'Pink Floyd/The Wall/cover.jpg',
+      'Pink Floyd/Animals/01 - Pigs on the Wing.flac',
+      'abcde.1a2b3c/track01.wav',
+      '.hidden/x.flac',
+      'loose.flac',
+    ])
+    await backdate(path.join(config.musicStaging, 'Pink Floyd/Animals'), 60)
+    const albums = await listAlbumRips()
+    expect(albums.map((a) => [a.rel, decode(a.id), a.trackCount, a.settled])).toEqual([
+      ['Pink Floyd/Animals', 'Pink Floyd/Animals', 1, true],
+      ['Pink Floyd/The Wall', 'Pink Floyd/The Wall', 2, false],
+    ])
+    expect(albums[1].dir).toBe(path.join(config.musicStaging, 'Pink Floyd/The Wall'))
+  })
+  it('returns nothing when music staging is missing', async () => {
+    expect(await listAlbumRips()).toEqual([])
+  })
+})
+
+describe('readAlbum', () => {
+  it('reads tracks and the album tags with ffprobe', async () => {
+    const dir = path.join(tmp.path, 'The Wall')
+    await makeFiles(dir, ['01 - In the Flesh.flac', '02.flac', 'cover.jpg'])
+    const tags: Record<string, { duration: number | null; tags: Record<string, string> }> = {
+      '01 - In the Flesh.flac': {
+        duration: 199.5,
+        tags: { title: 'In the Flesh?', track: '1/26', disc: '1/2', album_artist: 'Pink Floyd', album: 'The Wall', date: '1979-11-30', musicbrainz_albumid: 'abc' },
+      },
+      '02.flac': { duration: null, tags: { tracknumber: '2' } },
+    }
+    probe.mockImplementation(async (p: string) => tags[path.basename(p)])
+    expect(await readAlbum(dir)).toEqual({
+      tracks: [
+        { file: '01 - In the Flesh.flac', title: 'In the Flesh?', track: 1, disc: 1, length: 199.5 },
+        { file: '02.flac', title: '02.flac', track: 2, disc: null, length: null },
+      ],
+      artist: 'Pink Floyd',
+      album: 'The Wall',
+      year: '1979',
+      mbAlbumId: 'abc',
+    })
+    expect(probe).toHaveBeenCalledTimes(2)
+  })
+  it('falls back to other tag spellings', async () => {
+    const dir = path.join(tmp.path, 'album')
+    await makeFiles(dir, ['01.mp3'])
+    probe.mockResolvedValue({ duration: 10, tags: { artist: 'Artist', year: '2001', 'musicbrainz album id': 'xyz' } })
+    expect(await readAlbum(dir)).toMatchObject({ artist: 'Artist', album: '', year: '2001', mbAlbumId: 'xyz' })
+  })
+})
+
+describe('armBusyOnDisk', () => {
+  it('is busy while ARM has files in its raw or transcode folders', async () => {
+    expect(await armBusyOnDisk()).toBe(false)
+    await fs.mkdir(config.busyDirs[0])
+    expect(await armBusyOnDisk()).toBe(false)
+    await makeFiles(config.busyDirs[1], ['Heat/title_t00.mkv'])
+    expect(await armBusyOnDisk()).toBe(true)
+  })
+})

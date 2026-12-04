@@ -1,0 +1,156 @@
+import { promises as fs } from 'node:fs'
+import path from 'node:path'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { makeFiles, useTempDir } from '../helpers'
+
+const config = vi.hoisted(() => ({ moviesDir: '', tvDir: '', requireNetworkMount: false }))
+vi.mock('../../src/server/config', () => ({ config }))
+// findmnt and rsync are stand-ins: only the program runners are replaced
+const proc = vi.hoisted(() => ({ run: vi.fn(), runStreaming: vi.fn() }))
+vi.mock('../../src/server/util', async (importOriginal) => ({ ...(await importOriginal<typeof import('../../src/server/util')>()), ...proc }))
+
+import { mountProblems, moveFile, nextEpisode, renameInLibrary, scanMovies, scanShows, type ShowEntry } from '../../src/server/library'
+
+const tmp = useTempDir()
+
+beforeEach(async () => {
+  config.moviesDir = path.join(tmp.path, 'movies')
+  config.tvDir = path.join(tmp.path, 'tv')
+  config.requireNetworkMount = false
+  await fs.mkdir(config.moviesDir)
+  await fs.mkdir(config.tvDir)
+  proc.run.mockReset()
+  proc.runStreaming.mockReset()
+})
+
+describe('scanMovies', () => {
+  it('lists movie folders with their parsed names and video files', async () => {
+    await makeFiles(config.moviesDir, [
+      'Heat (1995) [tmdbid-949]/Heat (1995).mkv',
+      'Heat (1995) [tmdbid-949]/Heat (1995) - 4K.mkv',
+      'Heat (1995) [tmdbid-949]/poster.jpg',
+      'Heat (1995) [tmdbid-949]/featurettes/The Making of HEAT.mkv',
+      'The Matrix (1999)/The Matrix (1999).MP4',
+      '.trash/old.mkv',
+      'stray.mkv',
+    ])
+    const movies = (await scanMovies()).map((m) => ({ ...m, files: m.files.sort() }))
+    expect(movies).toEqual([
+      { name: 'Heat (1995) [tmdbid-949]', title: 'Heat', year: '1995', tmdbId: '949', files: ['Heat (1995) - 4K.mkv', 'Heat (1995).mkv'] },
+      { name: 'The Matrix (1999)', title: 'The Matrix', year: '1999', tmdbId: null, files: ['The Matrix (1999).MP4'] },
+    ])
+  })
+  it('returns nothing when the share is missing', async () => {
+    config.moviesDir = path.join(tmp.path, 'not-mounted')
+    expect(await scanMovies()).toEqual([])
+  })
+})
+
+describe('scanShows', () => {
+  it('lists seasons (Specials = 0) and their numbered episodes', async () => {
+    const show = 'Avatar - The Last Airbender (2005)'
+    await makeFiles(config.tvDir, [
+      `${show}/Season 1/Avatar - The Last Airbender - S01E02 - The Avatar Returns.mkv`,
+      `${show}/Season 1/Avatar - The Last Airbender - S01E01 - The Boy in the Iceberg.mkv`,
+      `${show}/Season 1/Behind the scenes.mkv`,
+      `${show}/Season 1/notes.txt`,
+      `${show}/Season 02/Avatar - The Last Airbender - S02E01 - The Avatar State.mkv`,
+      `${show}/Specials/Avatar - The Last Airbender - S00E01 - Unaired Pilot.mkv`,
+      `${show}/extras/Making of.mkv`,
+    ])
+    const [entry] = await scanShows()
+    expect(entry).toMatchObject({ name: show, title: 'Avatar - The Last Airbender', year: '2005', tmdbId: null })
+    expect(entry.seasons.map((s) => [s.season, s.folder, s.episodes.map((e) => e.episode)])).toEqual([
+      [0, 'Specials', [1]],
+      [1, 'Season 1', [1, 2]],
+      [2, 'Season 02', [1]],
+    ])
+  })
+})
+
+describe('nextEpisode', () => {
+  const show = { seasons: [{ season: 1, folder: 'Season 01', episodes: [1, 2, 5].map((episode) => ({ file: '', episode })) }] } as ShowEntry
+  it('continues after the highest episode already saved', () => {
+    expect(nextEpisode(show, 1)).toBe(6)
+  })
+  it('starts at 1 for a new show or season', () => {
+    expect(nextEpisode(undefined, 1)).toBe(1)
+    expect(nextEpisode(show, 2)).toBe(1)
+  })
+})
+
+describe('renameInLibrary', () => {
+  it('renames inside the library, creating folders as needed', async () => {
+    await makeFiles(config.moviesDir, ['Heat/Heat.mkv'])
+    await renameInLibrary(config.moviesDir, path.join(config.moviesDir, 'Heat'), path.join(config.moviesDir, 'sub/Heat (1995)'))
+    expect(await fs.readdir(path.join(config.moviesDir, 'sub/Heat (1995)'))).toEqual(['Heat.mkv'])
+    expect(await fs.readdir(config.moviesDir)).toEqual(['sub'])
+  })
+  it('does nothing when the name is unchanged', async () => {
+    await makeFiles(config.moviesDir, ['Heat/Heat.mkv'])
+    const p = path.join(config.moviesDir, 'Heat')
+    await expect(renameInLibrary(config.moviesDir, p, p)).resolves.toBeUndefined()
+  })
+  it('never overwrites', async () => {
+    await makeFiles(config.moviesDir, ['A/a.mkv', 'B/b.mkv'])
+    await expect(renameInLibrary(config.moviesDir, path.join(config.moviesDir, 'A'), path.join(config.moviesDir, 'B'))).rejects.toThrow('B already exists.')
+    expect(await fs.readdir(path.join(config.moviesDir, 'A'))).toEqual(['a.mkv'])
+  })
+  it('never leaves the library', async () => {
+    await makeFiles(config.moviesDir, ['A/a.mkv'])
+    await expect(renameInLibrary(config.moviesDir, path.join(config.moviesDir, 'A'), path.join(tmp.path, 'elsewhere'))).rejects.toThrow(/outside/)
+    await expect(renameInLibrary(config.moviesDir, path.join(tmp.path, 'x'), path.join(config.moviesDir, 'x'))).rejects.toThrow(/outside/)
+  })
+})
+
+describe('mountProblems', () => {
+  it('reports folders that cannot be read', async () => {
+    const missing = path.join(tmp.path, 'missing')
+    expect(await mountProblems([missing])).toEqual([`${missing} is not reachable (ENOENT).`])
+    expect(proc.run).not.toHaveBeenCalled()
+  })
+  it('accepts any readable folder when a network mount is not required', async () => {
+    expect(await mountProblems([config.moviesDir])).toEqual([])
+    expect(proc.run).not.toHaveBeenCalled()
+  })
+  it('accepts a NAS share', async () => {
+    config.requireNetworkMount = true
+    proc.run.mockResolvedValue({ code: 0, stdout: 'nfs4\n', stderr: '' })
+    expect(await mountProblems([config.moviesDir])).toEqual([])
+    expect(proc.run).toHaveBeenCalledWith('findmnt', ['-n', '-o', 'FSTYPE', '--target', config.moviesDir], { timeoutMs: 10_000 })
+  })
+  it('refuses a folder on the local disk', async () => {
+    config.requireNetworkMount = true
+    proc.run.mockResolvedValue({ code: 0, stdout: 'ext4\n', stderr: '' })
+    const [problem] = await mountProblems([config.moviesDir])
+    expect(problem).toContain('is not a mounted NAS share (found: ext4)')
+    expect(problem).toContain('sudo mount -a')
+  })
+  it('refuses when the file system type is unknown', async () => {
+    config.requireNetworkMount = true
+    proc.run.mockResolvedValue({ code: 1, stdout: '', stderr: 'findmnt: not found' })
+    expect(await mountProblems([config.moviesDir])).toEqual([expect.stringContaining('(found: local disk)')])
+  })
+})
+
+describe('moveFile', () => {
+  it('copies with rsync, creating the destination folder and reporting progress', async () => {
+    const src = path.join(tmp.path, 'staging/title_t00.mkv')
+    const dest = path.join(config.moviesDir, 'Heat (1995)/Heat (1995).mkv')
+    proc.runStreaming.mockImplementation(async (_cmd: string, _args: string[], onLine: (l: string) => void) => {
+      onLine('sending incremental file list')
+      onLine('    243,394  42%  200.87MB/s    0:00:01')
+      onLine('    579,500 100%  201.02MB/s    0:00:00 (xfr#1, to-chk=0/1)')
+      return { code: 0, stdout: '', stderr: '' }
+    })
+    const progress: number[] = []
+    await moveFile(src, dest, (p) => progress.push(p))
+    expect(progress).toEqual([42, 100])
+    expect(proc.runStreaming).toHaveBeenCalledWith('rsync', ['-t', '--info=progress2', '--remove-source-files', src, dest], expect.any(Function))
+    expect((await fs.stat(path.dirname(dest))).isDirectory()).toBe(true)
+  })
+  it('fails with rsync\'s error', async () => {
+    proc.runStreaming.mockResolvedValue({ code: 23, stdout: '', stderr: 'rsync: write failed: No space left on device (28)\n' })
+    await expect(moveFile('/a', path.join(tmp.path, 'b'), () => {})).rejects.toThrow('rsync failed (23): rsync: write failed: No space left on device (28)')
+  })
+})
