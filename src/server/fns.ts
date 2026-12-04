@@ -15,7 +15,7 @@ import { recentSaves, recordSave, savesForLabel } from './history'
 import { moveFile, mountProblems, nextEpisode, renameInLibrary, scanMovies, scanShows } from './library'
 import { getRelease, searchReleases } from './musicbrainz'
 import { probe } from './probe'
-import { armBusyOnDisk, listAlbumRips, listVideoRips, readAlbum, videoFiles, type RipKind } from './staging'
+import { deleteWorkItem, listAlbumRips, listVideoRips, listWorkItems, readAlbum, videoFiles, type RipKind } from './staging'
 import { addTask, listTasks, lockedPaths } from './tasks'
 import { searchTmdb, tmdbSeason } from './tmdb'
 import { assertInside, dirSize, exists, fromId, removeEmptyDirs } from './util'
@@ -56,7 +56,7 @@ async function duplicateHints(title: string, year: string, label: string, videoT
 
 export const getQueue = createServerFn({ method: 'GET' }).middleware([authed]).handler(async () => {
   const locked = lockedPaths()
-  const [albums, videos, arm, busy] = await Promise.all([listAlbumRips(), listVideoRips(), armJobs(), armBusyOnDisk()])
+  const [albums, videos, arm, work] = await Promise.all([listAlbumRips(), listVideoRips(), armJobs(), listWorkItems()])
   const armActive = await Promise.all(
     arm.jobs.map(async (j) => ({ ...j, duplicates: j.discType === 'music' ? [] : await duplicateHints(j.title, j.year, j.label, j.videoType) })),
   )
@@ -68,11 +68,17 @@ export const getQueue = createServerFn({ method: 'GET' }).middleware([authed]).h
     albums: albums.filter((a) => !locked.has(a.dir)),
     videos: videos.filter((v) => !locked.has(v.folder)),
     arm: { jobs: armActive, error: arm.error },
-    armBusy: busy,
+    armBusy: work.length > 0,
+    work: work.map(({ path: _, ...w }) => w),
     tasks: listTasks(),
     rejectedCount,
   }
 })
+
+/** Permanently delete a leftover (e.g. from an abandoned rip) in ARM's raw or transcode folder. */
+export const deleteArmLeftover = createServerFn({ method: 'POST' }).middleware([authed])
+  .validator((d: { id: string }) => d)
+  .handler(async ({ data }) => deleteWorkItem(String(data.id ?? '')))
 
 export const getTasks = createServerFn({ method: 'GET' }).middleware([authed]).handler(async () => listTasks())
 
