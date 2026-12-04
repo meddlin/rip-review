@@ -142,6 +142,7 @@ sudo docker exec -it rip-review review-rips sync
 |---|---|
 | rip-review isn't reachable on port 8090 | `sudo docker compose ps` and `sudo docker compose logs rip-review` in the deploy folder |
 | "is not a mounted NAS share" | The NAS was down when the host booted. On the host, run `sudo mount -a`. rip-review sees the share without a restart |
+| "The NAS share … has gone stale", or "Stale file handle" | The share changed on the NAS (recreated, restored from a snapshot, re-exported), so the host has to mount it again. A VM set up with `setup.sh` does this within a minute (`journalctl -u nas-watchdog` shows it). Otherwise run `sudo umount -f -l /mnt/nas/movies && sudo mount /mnt/nas/movies` on the host, with the share's path. rip-review sees the fresh mount without a restart. A save that failed this way copied nothing: the rip is still in staging, and at most an empty folder was left on the NAS |
 | Nothing appears in the queue | Rips appear 10 minutes after ARM stops writing them. Check ARM stages them in `/home/arm/media/completed` and `/home/arm/music` (see [deploy.md](deploy.md#what-the-host-needs)) |
 | Saving fails with "permission denied" | UID 1001 can't write to that NAS share, or something under `/home/arm` isn't owned by `arm` |
 | A disc rips as UNIDENTIFIED | Normal for some discs. Set the title during review |

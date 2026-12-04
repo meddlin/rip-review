@@ -1,0 +1,10 @@
+# Installed by rip-review's host/setup.sh. See /usr/local/sbin/nas-watchdog.
+[Unit]
+Description=Remount stale or missing NAS shares for rip-review
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/nas-watchdog
+TimeoutStartSec=20min

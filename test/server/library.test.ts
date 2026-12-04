@@ -1,9 +1,9 @@
 import { promises as fs } from 'node:fs'
 import path from 'node:path'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { makeFiles, useTempDir } from '../helpers'
 
-const config = vi.hoisted(() => ({ moviesDir: '', tvDir: '', requireNetworkMount: false }))
+const config = vi.hoisted(() => ({ moviesDir: '', tvDir: '', musicFlacDir: '', musicMp3Dir: '', requireNetworkMount: false }))
 vi.mock('../../src/server/config', () => ({ config }))
 // findmnt and rsync are stand-ins: only the program runners are replaced
 const proc = vi.hoisted(() => ({ run: vi.fn(), runStreaming: vi.fn() }))
@@ -22,6 +22,18 @@ beforeEach(async () => {
   proc.run.mockReset()
   proc.runStreaming.mockReset()
 })
+
+afterEach(() => {
+  vi.restoreAllMocks()
+})
+
+// What Node throws on Linux for ESTALE: libuv has no name for errno 116.
+function staleError(op: string, p: string) {
+  return Object.assign(new Error(`Unknown system error -116: Unknown system error -116, ${op} '${p}'`), {
+    errno: -116,
+    code: 'Unknown system error -116',
+  })
+}
 
 describe('scanMovies', () => {
   it('lists movie folders with their parsed names and video files', async () => {
@@ -109,6 +121,12 @@ describe('mountProblems', () => {
     expect(await mountProblems([missing])).toEqual([`${missing} is not reachable (ENOENT).`])
     expect(proc.run).not.toHaveBeenCalled()
   })
+  it('explains a stale share and how to remount it', async () => {
+    vi.spyOn(fs, 'readdir').mockRejectedValueOnce(staleError('scandir', config.moviesDir))
+    const [problem] = await mountProblems([config.moviesDir])
+    expect(problem).toContain(`The NAS share ${config.moviesDir} has gone stale`)
+    expect(problem).toContain(`sudo umount -f -l ${config.moviesDir} && sudo mount ${config.moviesDir}`)
+  })
   it('accepts any readable folder when a network mount is not required', async () => {
     expect(await mountProblems([config.moviesDir])).toEqual([])
     expect(proc.run).not.toHaveBeenCalled()
@@ -152,5 +170,20 @@ describe('moveFile', () => {
   it('fails with rsync\'s error', async () => {
     proc.runStreaming.mockResolvedValue({ code: 23, stdout: '', stderr: 'rsync: write failed: No space left on device (28)\n' })
     await expect(moveFile('/a', path.join(tmp.path, 'b'), () => {})).rejects.toThrow('rsync failed (23): rsync: write failed: No space left on device (28)')
+  })
+  it('explains a share that went stale during the copy, naming the share', async () => {
+    const dest = path.join(config.moviesDir, 'Heat (1995)/Heat (1995).mkv')
+    proc.runStreaming.mockResolvedValue({
+      code: 3,
+      stdout: '',
+      stderr: `rsync: [Receiver] change_dir#3 "${path.dirname(dest)}" failed: Stale file handle (116)\nrsync error: errors selecting input/output files, dirs (code 3) at main.c(855) [Receiver=3.5.0]\n`,
+    })
+    await expect(moveFile('/a', dest, () => {})).rejects.toThrow(`The NAS share ${config.moviesDir} has gone stale`)
+  })
+  it('explains a share that is stale before the copy starts', async () => {
+    const dest = path.join(config.tvDir, 'Show (2005)/Season 01/Show - S01E01.mkv')
+    vi.spyOn(fs, 'mkdir').mockRejectedValueOnce(staleError('mkdir', path.dirname(dest)))
+    await expect(moveFile('/a', dest, () => {})).rejects.toThrow(`sudo umount -f -l ${config.tvDir} && sudo mount ${config.tvDir}`)
+    expect(proc.runStreaming).not.toHaveBeenCalled()
   })
 })
