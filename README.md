@@ -6,10 +6,13 @@ Web app for reviewing rips on the ripping VM before they are saved to the NAS: m
 
 - `src/routes/`: pages (`/` queue, `/video/$id`, `/music/$id`, `/library`, `/rejected`, `/login`) and `/api/thumb` (JPEG frames for thumbnails).
 - `src/server/fns.ts`: every server function the pages call. Each one requires a session (`auth.ts`).
-- `src/server/`: staging scan, NAS library and safe file moves (`library.ts`), ARM job list and database (`arm.ts`, `armdb.ts`), TMDb, MusicBrainz, beets, background task queue, sqlite save history.
+- `src/server/`: staging scan, NAS library and safe file moves (`library.ts`), ARM job list and database (`arm.ts`, `armdb.ts`), TMDb, MusicBrainz, TheDiscDB (`discdb.ts`), beets, background task queue, sqlite save history.
+- `src/lib/discdb.ts`: matches a rip's titles to a TheDiscDB disc (by length, using MakeMKV's title order to tell same-length titles apart) and turns the match into roles, names, Jellyfin extras folders and episode numbers. Tested against real TheDiscDB data in `test/fixtures/`.
 - `src/lib/`: pure naming and planning logic shared by the browser and server (`media.ts`, `plan.ts`). Unit-tested in `test/`.
 
 beets does the music filing. The app always passes the release the user picked (`beet import -S <mbid>` with a small config overlay), so beets never prompts.
+
+Screenshots of every page: [`docs/screenshots/`](docs/screenshots/).
 
 ## Develop
 

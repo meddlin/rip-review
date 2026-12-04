@@ -6,7 +6,9 @@ export type PlanFile = {
   rel: string // path inside the rip folder, e.g. "extras/title_t03.mkv"
   role: VideoRole
   extraFolder?: ExtraFolder
-  order?: number // episode order (0-based) for TV
+  name?: string // bonus feature or episode name (typed, or from TheDiscDB); empty = keep the file name
+  episode?: number // TV: explicit episode number (otherwise firstEpisode + order)
+  order?: number // TV: episode order (0-based), used when no explicit number is set
 }
 
 export type VideoSaveInput = {
@@ -34,6 +36,11 @@ const ext = (rel: string) => {
   return m ? m[0].toLowerCase() : '.mkv'
 }
 const base = (rel: string) => rel.split('/').pop() ?? rel
+/** File name for a bonus feature: its name if it has one, otherwise ARM's file name. */
+const extraFile = (f: PlanFile, prefix: string) => {
+  const name = f.name ? cleanName(f.name) : ''
+  return name ? `${prefix}${name}${ext(f.rel)}` : `${prefix}${base(f.rel)}`
+}
 
 export function planVideoSave(input: VideoSaveInput): VideoPlan {
   const errors: string[] = []
@@ -53,7 +60,7 @@ export function planVideoSave(input: VideoSaveInput): VideoPlan {
     // A second copy's extras would clash with the first copy's (ARM names titles title_t00, title_t01… on every disc)
     const extraPrefix = label ? `${label} - ` : ''
     for (const f of input.files.filter((x) => x.role === 'extra' || x.role === 'episode')) {
-      moves.push({ rel: f.rel, dest: `${folder}/${f.extraFolder ?? 'extras'}/${extraPrefix}${base(f.rel)}` })
+      moves.push({ rel: f.rel, dest: `${folder}/${f.extraFolder ?? 'extras'}/${extraFile(f, extraPrefix)}` })
     }
     return finish(moves, reject, errors, folder)
   }
@@ -66,19 +73,23 @@ export function planVideoSave(input: VideoSaveInput): VideoPlan {
   const folder = input.existingShowFolder || folderName(title, input.year, input.tmdbId, input.includeTmdbId)
   const episodes = input.files
     .filter((f) => f.role === 'episode')
-    .sort((a, b) => (a.order ?? 0) - (b.order ?? 0))
+    .sort((a, b) => (a.episode ?? first + (a.order ?? 0)) - (b.episode ?? first + (b.order ?? 0)))
   if (episodes.length === 0) errors.push('Mark at least one title as an episode.')
-  const width = Math.max(2, String(first + episodes.length - 1).length)
+  const numbers = episodes.map((f, k) => f.episode ?? first + k)
+  if (numbers.some((n) => !Number.isInteger(n) || n < 1)) errors.push('Episode numbers must be 1 or more.')
+  if (new Set(numbers).size !== numbers.length) errors.push('Two titles have the same episode number.')
+  const width = Math.max(2, String(Math.max(1, ...numbers)).length)
   episodes.forEach((f, k) => {
-    const n = first + k
-    const name = input.episodeNames?.[n] ? ` - ${cleanName(input.episodeNames[n])}` : ''
+    const n = numbers[k]
+    const rawName = f.name?.trim() || input.episodeNames?.[n] || ''
+    const name = rawName ? ` - ${cleanName(rawName)}` : ''
     moves.push({ rel: f.rel, dest: `${folder}/Season ${pad(season)}/${title} - S${pad(season)}E${pad(n, width)}${name}${ext(f.rel)}` })
   })
   // Name extras after this disc's episodes: ARM restarts title numbers on every disc, so
   // "title_t04.mkv" from disc 1 and disc 2 would otherwise collide in the show's extras folder.
-  const discTag = episodes.length ? ` (E${pad(first, width)}-E${pad(first + episodes.length - 1, width)})` : ''
+  const discTag = numbers.length ? ` (E${pad(Math.min(...numbers), width)}-E${pad(Math.max(...numbers), width)})` : ''
   for (const f of input.files.filter((x) => x.role === 'extra' || x.role === 'main')) {
-    moves.push({ rel: f.rel, dest: `${folder}/${f.extraFolder ?? 'extras'}/S${pad(season)}${discTag} ${base(f.rel)}` })
+    moves.push({ rel: f.rel, dest: `${folder}/${f.extraFolder ?? 'extras'}/${extraFile(f, `S${pad(season)}${discTag} `)}` })
   }
   return finish(moves, reject, errors, folder)
 }

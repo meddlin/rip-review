@@ -1,0 +1,503 @@
+[
+ {
+  "id": 1561,
+  "title": "Avatar: The Last Airbender",
+  "year": 2005,
+  "type": "Series",
+  "externalids": {
+   "tmdb": "246",
+   "imdb": "tt0417299"
+  },
+  "releases": [
+   {
+    "title": "The Complete Series",
+    "year": 2018,
+    "upc": "032429303004",
+    "discs": [
+     {
+      "index": 1,
+      "name": "Book One: Water Disc One",
+      "format": "Blu-Ray",
+      "titles": [
+       {
+        "index": 0,
+        "duration": "0:23:39",
+        "size": 5666961408,
+        "itemType": "Episode",
+        "item": {
+         "title": "The Boy in the Iceberg  ",
+         "type": "Episode",
+         "season": "1",
+         "episode": "1"
+        }
+       },
+       {
+        "index": 1,
+        "duration": "0:21:40",
+        "size": 5187803136,
+        "itemType": "Episode",
+        "item": {
+         "title": "The Avatar Returns - No Intro",
+         "type": "Episode",
+         "season": "1",
+         "episode": "2"
+        }
+       },
+       {
+        "index": 2,
+        "duration": "0:22:36",
+        "size": 5415929856,
+        "itemType": "Episode",
+        "item": {
+         "title": "The Southern Air Temple - No Intro",
+         "type": "Episode",
+         "season": "1",
+         "episode": "3"
+        }
+       },
+       {
+        "index": 3,
+        "duration": "0:22:21",
+        "size": 5348401152,
+        "itemType": "Episode",
+        "item": {
+         "title": "The Warriors of Kyoshi - No Intro",
+         "type": "Episode",
+         "season": "1",
+         "episode": "4"
+        }
+       },
+       {
+        "index": 4,
+        "duration": "0:22:46",
+        "size": 5449365504,
+        "itemType": "Episode",
+        "item": {
+         "title": "The King of Omashu - No Intro",
+         "type": "Episode",
+         "season": "1",
+         "episode": "5"
+        }
+       },
+       {
+        "index": 5,
+        "duration": "0:23:04",
+        "size": 5508077568,
+        "itemType": "Episode",
+        "item": {
+         "title": "Imprisoned - No Intro",
+         "type": "Episode",
+         "season": "1",
+         "episode": "6"
+        }
+       },
+       {
+        "index": 6,
+        "duration": "0:23:07",
+        "size": 5512839168,
+        "itemType": "Episode",
+        "item": {
+         "title": "The Spirit World (Winter Solstice, Part 1) - No Intro",
+         "type": "Episode",
+         "season": "1",
+         "episode": "7"
+        }
+       },
+       {
+        "index": 7,
+        "duration": "0:22:24",
+        "size": 5350189056,
+        "itemType": "Episode",
+        "item": {
+         "title": "Avatar Roku (Winter Solstice, Part 2) - No Intro",
+         "type": "Episode",
+         "season": "1",
+         "episode": "8"
+        }
+       },
+       {
+        "index": 8,
+        "duration": "3:07:12",
+        "size": 44753098752,
+        "itemType": "Episode",
+        "item": {
+         "title": "Play All",
+         "type": "Episode",
+         "season": "1",
+         "episode": "1-8"
+        }
+       },
+       {
+        "index": 9,
+        "duration": "0:04:38",
+        "size": 301049856,
+        "itemType": "Extra",
+        "item": {
+         "title": "Behind the Scenes Kung Fu Featurette",
+         "type": "Extra",
+         "season": "1",
+         "episode": null
+        }
+       },
+       {
+        "index": 10,
+        "duration": "0:22:28",
+        "size": 5375606784,
+        "itemType": "Episode",
+        "item": {
+         "title": "The Avatar Returns - With Intro",
+         "type": "Episode",
+         "season": "1",
+         "episode": "2"
+        }
+       },
+       {
+        "index": 11,
+        "duration": "0:23:25",
+        "size": 5605668864,
+        "itemType": "Episode",
+        "item": {
+         "title": "The Southern Air Temple - With Intro",
+         "type": "Episode",
+         "season": "1",
+         "episode": "3"
+        }
+       },
+       {
+        "index": 12,
+        "duration": "0:23:09",
+        "size": 5537808384,
+        "itemType": "Episode",
+        "item": {
+         "title": "The Warriors of Kyoshi - With Intro",
+         "type": "Episode",
+         "season": "1",
+         "episode": "4"
+        }
+       },
+       {
+        "index": 13,
+        "duration": "0:23:34",
+        "size": 5639141376,
+        "itemType": "Episode",
+        "item": {
+         "title": "The King of Omashu - With Intro",
+         "type": "Episode",
+         "season": "1",
+         "episode": "5"
+        }
+       },
+       {
+        "index": 14,
+        "duration": "0:23:52",
+        "size": 5697404928,
+        "itemType": "Episode",
+        "item": {
+         "title": "Imprisoned - With Intro",
+         "type": "Episode",
+         "season": "1",
+         "episode": "6"
+        }
+       },
+       {
+        "index": 15,
+        "duration": "0:23:55",
+        "size": 5702350848,
+        "itemType": "Episode",
+        "item": {
+         "title": "The Spirit World (Winter Solstice, Part 1) - With Intro",
+         "type": "Episode",
+         "season": "1",
+         "episode": "7"
+        }
+       },
+       {
+        "index": 16,
+        "duration": "0:23:12",
+        "size": 5539399680,
+        "itemType": "Episode",
+        "item": {
+         "title": "Avatar Roku (Winter Solstice, Part 2) - With Intro",
+         "type": "Episode",
+         "season": "1",
+         "episode": "8"
+        }
+       },
+       {
+        "index": 17,
+        "duration": "0:23:40",
+        "size": 5668835328,
+        "itemType": "Episode",
+        "item": {
+         "title": "The Boy in the Iceberg",
+         "type": "Episode",
+         "season": "1",
+         "episode": "1"
+        }
+       },
+       {
+        "index": 18,
+        "duration": "0:03:59",
+        "size": 197093376,
+        "itemType": "Extra",
+        "item": {
+         "title": "The Making of Avatar - From Real Life to Animation",
+         "type": "Extra",
+         "season": "1",
+         "episode": null
+        }
+       }
+      ]
+     },
+     {
+      "index": 2,
+      "name": "Book One: Water Disc Two",
+      "format": "Blu-Ray",
+      "titles": [
+       {
+        "index": 0,
+        "duration": "0:22:56",
+        "size": 5296355328,
+        "itemType": "Episode",
+        "item": {
+         "title": "Jet - No Intro",
+         "type": "Episode",
+         "season": "1",
+         "episode": "10"
+        }
+       },
+       {
+        "index": 1,
+        "duration": "0:23:18",
+        "size": 5384976384,
+        "itemType": "Episode",
+        "item": {
+         "title": "The Great Divide - No Intro",
+         "type": "Episode",
+         "season": "1",
+         "episode": "11"
+        }
+       },
+       {
+        "index": 2,
+        "duration": "0:23:08",
+        "size": 5345716224,
+        "itemType": "Episode",
+        "item": {
+         "title": "The Waterbending Scroll - No Intro",
+         "type": "Episode",
+         "season": "1",
+         "episode": "9"
+        }
+       },
+       {
+        "index": 3,
+        "duration": "0:23:17",
+        "size": 5373235200,
+        "itemType": "Episode",
+        "item": {
+         "title": "The Storm - No Intro",
+         "type": "Episode",
+         "season": "1",
+         "episode": "12"
+        }
+       },
+       {
+        "index": 4,
+        "duration": "0:23:02",
+        "size": 5314983936,
+        "itemType": "Episode",
+        "item": {
+         "title": "The Blue Spirit - No Intro",
+         "type": "Episode",
+         "season": "1",
+         "episode": "13"
+        }
+       },
+       {
+        "index": 5,
+        "duration": "0:23:18",
+        "size": 5377259520,
+        "itemType": "Episode",
+        "item": {
+         "title": "The Fortuneteller - No Intro",
+         "type": "Episode",
+         "season": "1",
+         "episode": "14"
+        }
+       },
+       {
+        "index": 6,
+        "duration": "0:23:16",
+        "size": 5367902208,
+        "itemType": "Episode",
+        "item": {
+         "title": "Bato fo the Water Tribe - No Intro",
+         "type": "Episode",
+         "season": "1",
+         "episode": "15"
+        }
+       },
+       {
+        "index": 7,
+        "duration": "0:23:16",
+        "size": 5370519552,
+        "itemType": "Episode",
+        "item": {
+         "title": "The Deserter - No Intro",
+         "type": "Episode",
+         "season": "1",
+         "episode": "16"
+        }
+       },
+       {
+        "index": 8,
+        "duration": "3:11:52",
+        "size": 44283813888,
+        "itemType": "Episode",
+        "item": {
+         "title": "Play All",
+         "type": "Episode",
+         "season": "1",
+         "episode": "9-16"
+        }
+       },
+       {
+        "index": 9,
+        "duration": "0:23:44",
+        "size": 5479520256,
+        "itemType": "Episode",
+        "item": {
+         "title": "Jet - With Intro",
+         "type": "Episode",
+         "season": "1",
+         "episode": "10"
+        }
+       },
+       {
+        "index": 10,
+        "duration": "0:24:07",
+        "size": 5568245760,
+        "itemType": "Episode",
+        "item": {
+         "title": "The Great Divide - With Intro",
+         "type": "Episode",
+         "season": "1",
+         "episode": "11"
+        }
+       },
+       {
+        "index": 11,
+        "duration": "0:24:05",
+        "size": 5556461568,
+        "itemType": "Episode",
+        "item": {
+         "title": "The Storm - With Intro",
+         "type": "Episode",
+         "season": "1",
+         "episode": "12"
+        }
+       },
+       {
+        "index": 12,
+        "duration": "0:23:50",
+        "size": 5498228736,
+        "itemType": "Episode",
+        "item": {
+         "title": "The Blue Spirit - With Intro",
+         "type": "Episode",
+         "season": "1",
+         "episode": "13"
+        }
+       },
+       {
+        "index": 13,
+        "duration": "0:24:06",
+        "size": 5560528896,
+        "itemType": "Episode",
+        "item": {
+         "title": "The Fortuneteller - With Intro",
+         "type": "Episode",
+         "season": "1",
+         "episode": "14"
+        }
+       },
+       {
+        "index": 14,
+        "duration": "0:24:04",
+        "size": 5551122432,
+        "itemType": "Episode",
+        "item": {
+         "title": "Bato of the Water Tribe - With Intro",
+         "type": "Episode",
+         "season": "1",
+         "episode": "15"
+        }
+       },
+       {
+        "index": 15,
+        "duration": "0:24:04",
+        "size": 5553813504,
+        "itemType": "Episode",
+        "item": {
+         "title": "The Deserter - With Intro",
+         "type": "Episode",
+         "season": "1",
+         "episode": "16"
+        }
+       },
+       {
+        "index": 16,
+        "duration": "0:23:56",
+        "size": 5529010176,
+        "itemType": "Episode",
+        "item": {
+         "title": "The Waterbending Scroll - With Intro",
+         "type": "Episode",
+         "season": "1",
+         "episode": "9"
+        }
+       },
+       {
+        "index": 17,
+        "duration": "0:03:05",
+        "size": 152260608,
+        "itemType": "Featurette",
+        "item": {
+         "title": "Ask the Creators Featurette",
+         "type": "Featurette",
+         "season": "0",
+         "episode": "8"
+        }
+       },
+       {
+        "index": 18,
+        "duration": "0:24:26",
+        "size": 1205864448,
+        "itemType": "Extra",
+        "item": {
+         "title": "Original Uncut Animatic - Epidose #15: Bato of the Water Tribe",
+         "type": "Extra",
+         "season": "0",
+         "episode": "9"
+        }
+       },
+       {
+        "index": 19,
+        "duration": "0:04:35",
+        "size": 226535424,
+        "itemType": "Extra",
+        "item": {
+         "title": "Behind the Scenes: The Voices of Avatar",
+         "type": "Extra",
+         "season": "0",
+         "episode": "7"
+        }
+       }
+      ]
+     }
+    ]
+   }
+  ]
+ }
+]

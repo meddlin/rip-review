@@ -1,9 +1,10 @@
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { createFileRoute, useRouter } from '@tanstack/react-router'
 import { errorText, useAsync, useDebounced } from '~/lib/hooks'
 import { EXTRA_FOLDERS, formatLength, formatSize, type ExtraFolder, type VideoRole } from '~/lib/media'
+import { isConfident, type DiscMatch } from '~/lib/discdb'
 import type { PlanFile } from '~/lib/plan'
-import { checkVideoTarget, getVideoRip, previewVideoSave, rejectRip, saveVideo, tmdbEpisodes, tmdbSearch } from '~/server/fns'
+import { checkVideoTarget, discdbLookup, getVideoRip, previewVideoSave, rejectRip, saveVideo, tmdbEpisodes, tmdbSearch } from '~/server/fns'
 
 export const Route = createFileRoute('/video/$id')({
   loader: ({ params }) => getVideoRip({ data: { id: params.id } }),
@@ -11,7 +12,7 @@ export const Route = createFileRoute('/video/$id')({
   errorComponent: ({ error }) => <div className="banner bad">{(error as Error).message}</div>,
 })
 
-type Row = PlanFile & { size: number; modified: number; length: number | null }
+type Row = PlanFile & { size: number; modified: number; length: number | null; name: string; note?: string }
 type Tmdb = Awaited<ReturnType<typeof tmdbSearch>>[number]
 
 const ROLE_OPTIONS: Record<'movie' | 'tv', { value: VideoRole; label: string }[]> = {
@@ -32,7 +33,7 @@ function initialRows(rip: Awaited<ReturnType<typeof getVideoRip>>, type: 'movie'
   let order = 0
   return rip.files.map((f, i) => {
     const role = rip.guessed[type][i]
-    return { rel: f.rel, size: f.size, modified: f.modified, length: f.length, role, extraFolder: 'extras', order: role === 'episode' ? order++ : 0 }
+    return { rel: f.rel, size: f.size, modified: f.modified, length: f.length, role, extraFolder: 'extras', order: role === 'episode' ? order++ : 0, name: '' }
   })
 }
 
@@ -61,6 +62,8 @@ function VideoReview() {
   const changeType = (t: 'movie' | 'tv') => {
     setType(t)
     setRows(initialRows(rip, t))
+    setDiscApplied(null)
+    autoApplied.current = false
     setTmdbId(null)
     setResults(null)
   }
@@ -85,6 +88,50 @@ function VideoReview() {
     return m
   }, [episodes.data, useEpisodeNames])
 
+  // ---- TheDiscDB: names, types and episode numbers for each title ----
+  const [discApplied, setDiscApplied] = useState<number | null>(null)
+  const [discPick, setDiscPick] = useState(0)
+  const autoApplied = useRef(false)
+  const discKey = useDebounced(JSON.stringify({ type, title: title.trim(), year }), 600)
+  const disc = useAsync(() => {
+    const k = JSON.parse(discKey)
+    if (!k.title) return Promise.resolve({ matches: [] as DiscMatch[] })
+    return discdbLookup({ data: { ...k, files: rip.files.map((f) => ({ rel: f.rel, length: f.length })) } })
+  }, discKey)
+  const matches = disc.data?.matches ?? []
+
+  const applyMatch = (i: number) => {
+    const m = matches[i]
+    if (!m) return
+    const base = initialRows(rip, type)
+    const by = new Map(m.suggestions.map((s) => [s.rel, s]))
+    setRows(
+      base.map((r) => {
+        const s = by.get(r.rel)
+        if (!s) return { ...r, note: 'Not found on this disc in TheDiscDB.' }
+        return { ...r, role: s.role, extraFolder: s.extraFolder ?? r.extraFolder, name: s.role === 'main' ? '' : (s.name ?? ''), episode: s.episode, note: s.note }
+      }),
+    )
+    if (m.season !== null) setSeason(m.season)
+    const eps = m.suggestions.filter((x) => x.role === 'episode' && x.episode).map((x) => x.episode as number)
+    if (eps.length) setFirstEpisode(Math.min(...eps))
+    if (!tmdbId && m.tmdbId) setTmdbId(m.tmdbId)
+    setDiscApplied(i)
+    setDiscPick(i)
+  }
+  const clearMatch = () => {
+    setRows(initialRows(rip, type))
+    setDiscApplied(null)
+  }
+  // Fill in automatically once, when the best match is clearly right
+  useEffect(() => {
+    if (!autoApplied.current && matches[0] && isConfident(matches[0])) {
+      autoApplied.current = true
+      applyMatch(0)
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [matches])
+
   const input = {
     id: rip.id,
     label: rip.label,
@@ -97,12 +144,14 @@ function VideoReview() {
     season,
     firstEpisode: first,
     episodeNames,
-    files: rows.map(({ rel, role, extraFolder, order }) => ({ rel, role, extraFolder, order })),
+    files: rows.map(({ rel, role, extraFolder, order, name, episode }) => ({ rel, role, extraFolder, order, name, episode })),
   }
   const previewKey = useDebounced(JSON.stringify(input), 300)
   const preview = useAsync(() => previewVideoSave({ data: JSON.parse(previewKey) }), previewKey)
 
-  const episodeRows = rows.filter((r) => r.role === 'episode').sort((a, b) => (a.order ?? 0) - (b.order ?? 0))
+  const epKey = (r: Row) => r.episode ?? first + (r.order ?? 0)
+  const episodeRows = rows.filter((r) => r.role === 'episode').sort((a, b) => epKey(a) - epKey(b))
+  const episodeNumber = (r: Row) => r.episode ?? first + episodeRows.findIndex((e) => e.rel === r.rel)
   const setRow = (rel: string, patch: Partial<Row>) =>
     setRows((rs) => {
       const next = rs.map((r) => (r.rel === rel ? { ...r, ...patch } : r))
@@ -117,9 +166,13 @@ function VideoReview() {
     const idx = episodeRows.findIndex((r) => r.rel === rel)
     const other = episodeRows[idx + dir]
     if (!other) return
-    const a = episodeRows[idx].order ?? 0
-    const b = other.order ?? 0
-    setRows((rs) => rs.map((r) => (r.rel === rel ? { ...r, order: b } : r.rel === other.rel ? { ...r, order: a } : r)))
+    const me = episodeRows[idx]
+    // swap both the explicit numbers (from TheDiscDB or typed) and the fallback order
+    const [ea, eb] = [episodeNumber(me), episodeNumber(other)]
+    const [oa, ob] = [me.order ?? 0, other.order ?? 0]
+    setRows((rs) =>
+      rs.map((r) => (r.rel === rel ? { ...r, order: ob, episode: me.episode !== undefined || other.episode !== undefined ? eb : undefined } : r.rel === other.rel ? { ...r, order: oa, episode: me.episode !== undefined || other.episode !== undefined ? ea : undefined } : r)),
+    )
   }
 
   const search = async () => {
@@ -240,7 +293,20 @@ function VideoReview() {
               </label>
               <label>
                 First episode on this disc
-                <input type="number" min={1} value={first} onChange={(e) => setFirstEpisode(Number(e.target.value))} style={{ width: 100 }} />
+                <input
+                  type="number"
+                  min={1}
+                  value={first}
+                  onChange={(e) => {
+                    setFirstEpisode(Number(e.target.value))
+                    // renumber in the current order from the new first episode
+                    setRows((rs) => {
+                      const sorted = rs.filter((r) => r.role === 'episode').sort((a, b) => epKey(a) - epKey(b))
+                      return rs.map((r) => (r.role === 'episode' ? { ...r, episode: undefined, order: sorted.findIndex((x) => x.rel === r.rel) } : r))
+                    })
+                  }}
+                  style={{ width: 100 }}
+                />
               </label>
               {nextEp > 1 && firstEpisode === null && <span className="muted">Season {season} has episodes up to E{nextEp - 1} on the NAS.</span>}
               {tmdbId && (
@@ -297,6 +363,45 @@ function VideoReview() {
         </section>
       </div>
 
+      <section className="panel stack">
+        <div className="row">
+          <h3 style={{ margin: 0 }}>TheDiscDB</h3>
+          <span className="muted">names, types and episode numbers for this disc's titles</span>
+        </div>
+        {!title.trim() && <p className="muted" style={{ margin: 0 }}>Set a title to look this disc up.</p>}
+        {title.trim() && disc.loading && <p className="muted" style={{ margin: 0 }}>Looking up "{title}"…</p>}
+        {disc.error && <div className="error">{disc.error}</div>}
+        {title.trim() && !disc.loading && !disc.error && matches.length === 0 && (
+          <p className="muted" style={{ margin: 0 }}>
+            No matching disc on TheDiscDB (or not this edition). Type names below; you can also add the disc at{' '}
+            <a href="https://thediscdb.com" target="_blank" rel="noreferrer">
+              thediscdb.com
+            </a>
+            .
+          </p>
+        )}
+        {matches.length > 0 && (
+          <div className="row">
+            <select value={discPick} onChange={(e) => setDiscPick(Number(e.target.value))} style={{ flex: 1, minWidth: 0 }}>
+              {matches.map((m, i) => (
+                <option key={i} value={i}>
+                  {m.media} {m.year ? `(${m.year})` : ''} — {m.release} / {m.disc} [{m.format}]: {m.named} of {m.total} titles named
+                </option>
+              ))}
+            </select>
+            <button className="primary" onClick={() => applyMatch(discPick)} disabled={discApplied === discPick}>
+              {discApplied === discPick ? 'Applied' : 'Apply'}
+            </button>
+            {discApplied !== null && <button onClick={clearMatch}>Clear</button>}
+          </div>
+        )}
+        {discApplied !== null && matches[discApplied] && (
+          <p className="muted" style={{ margin: 0 }}>
+            Filled in from {matches[discApplied].release} / {matches[discApplied].disc}. Titles are matched by length and order on the disc; check anything marked below.
+          </p>
+        )}
+      </section>
+
       <section className="panel">
         <h3 style={{ marginTop: 0 }}>Titles on the disc</h3>
         <table>
@@ -308,11 +413,13 @@ function VideoReview() {
               <th>Size</th>
               <th>What is it?</th>
               {type === 'tv' && <th>Episode</th>}
+              <th>Name</th>
             </tr>
           </thead>
           <tbody>
             {rows.map((r) => {
               const epIndex = episodeRows.findIndex((e) => e.rel === r.rel)
+              const epNo = r.role === 'episode' ? episodeNumber(r) : 0
               return (
                 <tr key={r.rel}>
                   <td>
@@ -322,7 +429,10 @@ function VideoReview() {
                       ))}
                     </div>
                   </td>
-                  <td>{r.rel}</td>
+                  <td>
+                    {r.rel}
+                    {r.note && <div className="muted" style={{ fontSize: '0.8rem', maxWidth: 260 }}>{r.note}</div>}
+                  </td>
                   <td className="num">{formatLength(r.length)}</td>
                   <td className="num">{formatSize(r.size)}</td>
                   <td>
@@ -348,21 +458,36 @@ function VideoReview() {
                   {type === 'tv' && (
                     <td className="num">
                       {r.role === 'episode' && (
-                        <div className="row">
-                          <span>
-                            S{String(season).padStart(2, '0')}E{String(first + epIndex).padStart(2, '0')}
-                          </span>
+                        <div className="row" style={{ flexWrap: 'nowrap', gap: 4 }}>
+                          <span>S{String(season).padStart(2, '0')}E</span>
+                          <input
+                            type="number"
+                            min={1}
+                            value={epNo}
+                            onChange={(e) => setRow(r.rel, { episode: Number(e.target.value) })}
+                            style={{ width: 56 }}
+                            title="Episode number"
+                          />
                           <button className="small" disabled={epIndex === 0} onClick={() => move(r.rel, -1)} title="Earlier episode">
                             ↑
                           </button>
                           <button className="small" disabled={epIndex === episodeRows.length - 1} onClick={() => move(r.rel, 1)} title="Later episode">
                             ↓
                           </button>
-                          {episodeNames[first + epIndex] && <span className="muted">{episodeNames[first + epIndex]}</span>}
                         </div>
                       )}
                     </td>
                   )}
+                  <td>
+                    {(r.role === 'extra' || r.role === 'episode') && (
+                      <input
+                        value={r.name}
+                        onChange={(e) => setRow(r.rel, { name: e.target.value })}
+                        placeholder={r.role === 'episode' ? episodeNames[epNo] || 'Episode name' : (r.rel.split('/').pop() ?? '').replace(/\.[^.]+$/, '')}
+                        style={{ width: '100%', minWidth: 160 }}
+                      />
+                    )}
+                  </td>
                 </tr>
               )
             })}

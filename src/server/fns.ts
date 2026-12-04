@@ -3,9 +3,11 @@ import { promises as fs } from 'node:fs'
 import path from 'node:path'
 import { createMiddleware, createServerFn } from '@tanstack/react-start'
 import { AUDIO_EXT, findDuplicates, folderName, guessRoles, parseFolderName, parseMbid, type VideoRole } from '../lib/media'
+import { rankDiscs } from '../lib/discdb'
 import { planVideoSave, type VideoSaveInput } from '../lib/plan'
 import { armJobs } from './arm'
 import { armJobForFolder } from './armdb'
+import { searchDiscDb } from './discdb'
 import { isAuthed, login, logout, requireAuth } from './auth'
 import * as beets from './beets'
 import { config, publicConfig } from './config'
@@ -135,6 +137,16 @@ export const checkVideoTarget = createServerFn({ method: 'GET' }).middleware([au
       nextEpisode: nextEpisode(show, data.season),
       seasons: show?.seasons.map((s) => ({ season: s.season, episodes: s.episodes.map((e) => e.episode) })) ?? [],
     }
+  })
+
+/** Match this rip against TheDiscDB: names, types and episode numbers for its titles. */
+export const discdbLookup = createServerFn({ method: 'POST' })
+  .middleware([authed])
+  .validator((d: { type: 'movie' | 'tv'; title: string; year: string; files: { rel: string; length: number | null }[] }) => d)
+  .handler(async ({ data }) => {
+    if (!data.title.trim()) return { matches: [] }
+    const media = await searchDiscDb(data.title, data.year)
+    return { matches: rankDiscs(data.files, media, data.type) }
   })
 
 export const tmdbSearch = createServerFn({ method: 'GET' }).middleware([authed])

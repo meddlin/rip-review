@@ -182,3 +182,44 @@ describe('planVideoSave: extras never collide across discs', () => {
     expect(p.moves[1].dest).toBe('Heat (1995) [tmdbid-949]/featurettes/Remux - title_t02.mkv')
   })
 })
+
+describe('planVideoSave: names and explicit episode numbers', () => {
+  it('names bonus features', () => {
+    const p = planVideoSave({
+      type: 'movie', title: 'Heat', year: '1995', tmdbId: '949', includeTmdbId: true,
+      files: [
+        { rel: 'Heat (1995).mkv', role: 'main' },
+        { rel: 'extras/title_t02.mkv', role: 'extra', extraFolder: 'featurettes', name: 'The Making of HEAT' },
+        { rel: 'extras/title_t10.mkv', role: 'extra', name: '' },
+      ],
+    })
+    expect(p.moves.map((m) => m.dest)).toEqual([
+      'Heat (1995) [tmdbid-949]/Heat (1995).mkv',
+      'Heat (1995) [tmdbid-949]/featurettes/The Making of HEAT.mkv',
+      'Heat (1995) [tmdbid-949]/extras/title_t10.mkv',
+    ])
+  })
+  it('uses explicit episode numbers and names (disc order is not episode order)', () => {
+    const p = planVideoSave({
+      type: 'tv', title: 'Avatar The Last Airbender', year: '2005', tmdbId: null, includeTmdbId: false, season: 1,
+      files: [
+        { rel: 'title_t00.mkv', role: 'episode', episode: 10, name: 'Jet' },
+        { rel: 'title_t02.mkv', role: 'episode', episode: 9, name: 'The Waterbending Scroll' },
+        { rel: 'title_t17.mkv', role: 'extra', extraFolder: 'featurettes', name: 'Ask the Creators Featurette' },
+      ],
+    })
+    expect(p.errors).toEqual([])
+    expect(p.moves.map((m) => m.dest)).toEqual([
+      'Avatar The Last Airbender (2005)/Season 01/Avatar The Last Airbender - S01E09 - The Waterbending Scroll.mkv',
+      'Avatar The Last Airbender (2005)/Season 01/Avatar The Last Airbender - S01E10 - Jet.mkv',
+      'Avatar The Last Airbender (2005)/featurettes/S01 (E09-E10) Ask the Creators Featurette.mkv',
+    ])
+  })
+  it('refuses two titles with the same episode number', () => {
+    const p = planVideoSave({
+      type: 'tv', title: 'Show', year: '', tmdbId: null, includeTmdbId: false, season: 1,
+      files: [{ rel: 'a.mkv', role: 'episode', episode: 3 }, { rel: 'b.mkv', role: 'episode', episode: 3, name: 'x' }],
+    })
+    expect(p.errors).toContain('Two titles have the same episode number.')
+  })
+})
