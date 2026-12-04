@@ -1,7 +1,8 @@
-import { useEffect } from 'react'
+import { useEffect, useState } from 'react'
 import { Link, createFileRoute, useRouter } from '@tanstack/react-router'
+import { errorText } from '~/lib/hooks'
 import { formatSize } from '~/lib/media'
-import { getQueue } from '~/server/fns'
+import { deleteArmLeftover, getQueue } from '~/server/fns'
 import { ExternalLink } from './__root'
 
 export const Route = createFileRoute('/')({
@@ -30,7 +31,12 @@ function Queue() {
 
       <h2>Ripping now</h2>
       {q.arm.error && <div className="banner warn">{q.arm.error}</div>}
-      {!q.arm.error && q.arm.jobs.length === 0 && <p className="muted">No disc is being ripped{q.armBusy ? ' (but ARM is still processing files)' : ''}.</p>}
+      {!q.arm.error && q.arm.jobs.length === 0 && (
+        <p className="muted">
+          No disc is being ripped
+          {q.armBusy && (q.work.every((w) => w.settled) ? ", but ARM's working folders aren't empty (see below)" : ' (but ARM is still processing files)')}.
+        </p>
+      )}
       <div className="grid">
         {q.arm.jobs.map((j) => (
           <div key={j.jobId} className="card">
@@ -58,6 +64,8 @@ function Queue() {
           </div>
         ))}
       </div>
+
+      {q.work.length > 0 && <ArmLeftovers items={q.work} armActive={q.arm.jobs.length > 0} />}
 
       <h2>
         Waiting for review {writing > 0 && <span className="badge">{writing} still being written</span>}
@@ -94,6 +102,79 @@ function Queue() {
           <Link to="/rejected">{q.rejectedCount} rejected item(s)</Link> waiting to be deleted or restored.
         </p>
       )}
+    </>
+  )
+}
+
+type WorkItem = ReturnType<typeof Route.useLoaderData>['work'][number]
+
+function age(ms: number) {
+  const min = Math.max(0, Math.round((Date.now() - ms) / 60_000))
+  if (min < 60) return `${min} min`
+  if (min < 48 * 60) return `${Math.round(min / 60)} h`
+  return `${Math.round(min / 1440)} days`
+}
+
+/** What's in ARM's raw/transcode folders. A rip abandoned partway leaves its files here. */
+function ArmLeftovers({ items, armActive }: { items: WorkItem[]; armActive: boolean }) {
+  const router = useRouter()
+  const [confirming, setConfirming] = useState<string | null>(null)
+  const [deleting, setDeleting] = useState<string | null>(null)
+  const [error, setError] = useState('')
+  const writing = items.some((i) => !i.settled)
+  const remove = async (id: string) => {
+    setError('')
+    setDeleting(id)
+    try {
+      await deleteArmLeftover({ data: { id } })
+      setConfirming(null)
+      await router.invalidate()
+    } catch (e) {
+      setError(errorText(e))
+    } finally {
+      setDeleting(null)
+    }
+  }
+  return (
+    <>
+      <h3>In ARM's working folders</h3>
+      <p className="muted">
+        ARM rips into these folders, then moves the finished rip to staging. Anything left here while ARM is idle is usually from an abandoned or failed rip: delete it
+        to free the space. {writing && 'Deleting is off while ARM is still writing here.'}
+      </p>
+      {error && <div className="banner bad">{error}</div>}
+      <table>
+        <tbody>
+          {items.map((i) => (
+            <tr key={i.id}>
+              <td className="paths">
+                {i.area}/{i.name}
+              </td>
+              <td className="num">{formatSize(i.size)}</td>
+              <td className="num">{i.settled ? <span className="muted">unchanged for {age(i.modified)}</span> : <span className="badge warn">being written</span>}</td>
+              <td>
+                {confirming === i.id ? (
+                  <div className="row">
+                    <span className="error">
+                      Delete permanently?{armActive && " ARM is working on a disc: make sure this isn't it."}
+                    </span>
+                    <button className="small danger" disabled={!!deleting || writing} onClick={() => remove(i.id)}>
+                      {deleting === i.id ? 'Deleting…' : 'Yes, delete'}
+                    </button>
+                    <button className="small" disabled={!!deleting} onClick={() => setConfirming(null)}>
+                      Cancel
+                    </button>
+                  </div>
+                ) : (
+                  <button className="small danger" disabled={writing || !!deleting} title={writing ? 'ARM is still writing in its working folders' : undefined} onClick={() => setConfirming(i.id)}>
+                    Delete
+                  </button>
+                )}
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
     </>
   )
 }
