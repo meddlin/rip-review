@@ -11,7 +11,7 @@ export const Route = createFileRoute('/video/$id')({
   errorComponent: ({ error }) => <div className="banner bad">{(error as Error).message}</div>,
 })
 
-type Row = PlanFile & { size: number; length: number | null }
+type Row = PlanFile & { size: number; modified: number; length: number | null }
 type Tmdb = Awaited<ReturnType<typeof tmdbSearch>>[number]
 
 const ROLE_OPTIONS: Record<'movie' | 'tv', { value: VideoRole; label: string }[]> = {
@@ -32,7 +32,7 @@ function initialRows(rip: Awaited<ReturnType<typeof getVideoRip>>, type: 'movie'
   let order = 0
   return rip.files.map((f, i) => {
     const role = rip.guessed[type][i]
-    return { rel: f.rel, size: f.size, length: f.length, role, extraFolder: 'extras', order: role === 'episode' ? order++ : 0 }
+    return { rel: f.rel, size: f.size, modified: f.modified, length: f.length, role, extraFolder: 'extras', order: role === 'episode' ? order++ : 0 }
   })
 }
 
@@ -185,8 +185,9 @@ function VideoReview() {
               </li>
             ))}
           </ul>
-          Reject this rip if it's the same disc. To keep both, give it a version label (e.g. "4K" or "Director's Cut"): it's saved next to
-          the existing copy and Jellyfin shows both versions.
+          {type === 'movie'
+            ? `Reject this rip if it's the same disc. To keep both, give it a version label (e.g. "4K" or "Director's Cut"): it's saved next to the existing copy and Jellyfin shows both versions.`
+            : `Reject this rip if you've already saved this disc. Otherwise check the season and episode numbers below; nothing on the NAS is overwritten.`}
           {type === 'movie' && dupes.length > 0 && (
             <label className="inline" style={{ marginTop: '0.4rem' }}>
               <input type="checkbox" checked={keepSeparate} onChange={(e) => setKeepSeparate(e.target.checked)} />
@@ -317,7 +318,7 @@ function VideoReview() {
                   <td>
                     <div className="thumbs">
                       {[0.1, 0.5, 0.9].map((p) => (
-                        <img key={p} loading="lazy" alt="" src={`/api/thumb?id=${encodeURIComponent(rip.id)}&f=${encodeURIComponent(r.rel)}&p=${p}`} />
+                        <img key={p} loading="lazy" alt="" src={`/api/thumb?id=${encodeURIComponent(rip.id)}&f=${encodeURIComponent(r.rel)}&p=${p}&v=${r.modified}`} />
                       ))}
                     </div>
                   </td>

@@ -93,7 +93,7 @@ export const getVideoRip = createServerFn({ method: 'GET' }).middleware([authed]
       rels.map(async (rel) => {
         const p = path.join(folder, rel)
         const st = await fs.stat(p)
-        return { rel, size: st.size, length: (await probe(p)).duration }
+        return { rel, size: st.size, modified: Math.round(st.mtimeMs), length: (await probe(p)).duration }
       }),
     )
     const armJob = armJobForFolder(folder)

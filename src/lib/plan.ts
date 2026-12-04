@@ -50,8 +50,10 @@ export function planVideoSave(input: VideoSaveInput): VideoPlan {
     if (mains.length !== 1) errors.push('Choose exactly one main feature.')
     const stem = (input.year ? `${title} (${input.year})` : title) + (label ? ` - ${label}` : '')
     for (const f of mains) moves.push({ rel: f.rel, dest: `${folder}/${stem}${ext(f.rel)}` })
+    // A second copy's extras would clash with the first copy's (ARM names titles title_t00, title_t01… on every disc)
+    const extraPrefix = label ? `${label} - ` : ''
     for (const f of input.files.filter((x) => x.role === 'extra' || x.role === 'episode')) {
-      moves.push({ rel: f.rel, dest: `${folder}/${f.extraFolder ?? 'extras'}/${base(f.rel)}` })
+      moves.push({ rel: f.rel, dest: `${folder}/${f.extraFolder ?? 'extras'}/${extraPrefix}${base(f.rel)}` })
     }
     return finish(moves, reject, errors, folder)
   }
@@ -72,8 +74,11 @@ export function planVideoSave(input: VideoSaveInput): VideoPlan {
     const name = input.episodeNames?.[n] ? ` - ${cleanName(input.episodeNames[n])}` : ''
     moves.push({ rel: f.rel, dest: `${folder}/Season ${pad(season)}/${title} - S${pad(season)}E${pad(n, width)}${name}${ext(f.rel)}` })
   })
+  // Name extras after this disc's episodes: ARM restarts title numbers on every disc, so
+  // "title_t04.mkv" from disc 1 and disc 2 would otherwise collide in the show's extras folder.
+  const discTag = episodes.length ? ` (E${pad(first, width)}-E${pad(first + episodes.length - 1, width)})` : ''
   for (const f of input.files.filter((x) => x.role === 'extra' || x.role === 'main')) {
-    moves.push({ rel: f.rel, dest: `${folder}/${f.extraFolder ?? 'extras'}/S${pad(season)} ${base(f.rel)}` })
+    moves.push({ rel: f.rel, dest: `${folder}/${f.extraFolder ?? 'extras'}/S${pad(season)}${discTag} ${base(f.rel)}` })
   }
   return finish(moves, reject, errors, folder)
 }

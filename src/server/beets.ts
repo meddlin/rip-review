@@ -33,7 +33,8 @@ async function listAlbums(query: string[]): Promise<LibraryAlbum[]> {
     .filter(Boolean)
     .map((line) => {
       const [id, albumartist, album, year, mbAlbumId, p] = line.split(SEP)
-      return { id, albumartist, album, year, mbAlbumId, path: p }
+      // beets prints an unknown year as 0000
+      return { id, albumartist, album, year: /^0+$/.test(year) ? '' : year, mbAlbumId, path: p }
     })
 }
 

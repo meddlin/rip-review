@@ -135,7 +135,7 @@ describe('planVideoSave', () => {
     expect(p.moves).toEqual([
       { rel: 'title_t00.mkv', dest: 'Avatar - The Last Airbender (2005) [tmdbid-246]/Season 01/Avatar - The Last Airbender - S01E05 - The Southern Air Temple.mkv' },
       { rel: 'title_t01.mkv', dest: 'Avatar - The Last Airbender (2005) [tmdbid-246]/Season 01/Avatar - The Last Airbender - S01E06 - Imprisoned.mkv' },
-      { rel: 'title_t03.mkv', dest: 'Avatar - The Last Airbender (2005) [tmdbid-246]/extras/S01 title_t03.mkv' },
+      { rel: 'title_t03.mkv', dest: 'Avatar - The Last Airbender (2005) [tmdbid-246]/extras/S01 (E05-E06) title_t03.mkv' },
     ])
     expect(p.reject).toEqual(['title_t02.mkv'])
   })
@@ -169,5 +169,16 @@ describe('planVideoSave: second copy of a movie', () => {
       files: [{ rel: 'Heat (1995).mkv', role: 'main' }],
     })
     expect(p.moves).toEqual([{ rel: 'Heat (1995).mkv', dest: 'Heat (1995) [tmdbid-949]/Heat (1995) - 4K.mkv' }])
+  })
+})
+
+describe('planVideoSave: extras never collide across discs', () => {
+  it('prefixes a labelled copy\'s extras with the label', () => {
+    const p = planVideoSave({
+      type: 'movie', title: 'Heat', year: '1995', tmdbId: null, includeTmdbId: true, versionLabel: 'Remux',
+      existingMovieFolder: 'Heat (1995) [tmdbid-949]',
+      files: [{ rel: 'Heat (1995).mkv', role: 'main' }, { rel: 'extras/title_t02.mkv', role: 'extra', extraFolder: 'featurettes' }],
+    })
+    expect(p.moves[1].dest).toBe('Heat (1995) [tmdbid-949]/featurettes/Remux - title_t02.mkv')
   })
 })
