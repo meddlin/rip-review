@@ -1,0 +1,30 @@
+# {{ ansible_managed }}
+# Equivalent of ARM's start_arm_container.sh, as a compose project.
+#   cd /opt/arm-docker && docker compose logs -f
+services:
+  arm:
+    image: {{ arm_image }}
+    container_name: arm-rippers
+    restart: always
+    privileged: true          # required by ARM for udev disc detection
+    ports:
+      - "{{ arm_web_port }}:8080"
+    environment:
+      ARM_UID: "{{ arm_uid }}"
+      ARM_GID: "{{ arm_gid }}"
+      TZ: "{{ timezone }}"
+    volumes:
+      - {{ arm_home }}:/home/arm
+      - {{ arm_home }}/music:/home/arm/music
+      - {{ arm_home }}/logs:/home/arm/logs
+      - {{ arm_home }}/media:/home/arm/media
+      - {{ arm_home }}/config:/etc/arm/config
+{% if arm_present_drives | length > 0 %}
+    devices:
+{% for drive in arm_present_drives %}
+      - "{{ drive }}:{{ drive }}"
+{% endfor %}
+{% endif %}
+{% if arm_cpuset %}
+    cpuset: "{{ arm_cpuset }}"
+{% endif %}

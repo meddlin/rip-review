@@ -1,0 +1,57 @@
+# rip-review (and optional MusicBrainz Picard). Setup: docs/deploy.md
+#   cp .env.example .env   # then fill it in
+#   docker compose up -d                     # rip-review only
+#   docker compose --profile picard up -d    # with Picard (or set COMPOSE_PROFILES=picard in .env)
+# Paths are the same inside the containers as on the host, so the beets library database,
+# ARM's database and the app's history all stay valid whichever side reads them.
+name: rip-review
+
+services:
+  rip-review:
+    image: ghcr.io/meddlin/rip-review:${RIP_REVIEW_VERSION:-latest}
+    container_name: rip-review
+    restart: unless-stopped
+    user: "1001:1001"   # the host's arm user: files it writes belong to arm
+    ports:
+      - "${RIP_REVIEW_PORT:-8090}:3000"
+    env_file: .env
+    extra_hosts:
+      - "host.docker.internal:host-gateway"   # reach ARM's web API on the host
+    volumes:
+      - ./beets:/etc/beets:ro   # beets config (see beets/config.yaml)
+      # ARM's staging folders, ARM's database, the beets library and the app's state
+      - type: bind
+        source: /home/arm
+        target: /home/arm
+      # NAS shares. rslave: the app sees a share even if it's mounted after the app starts.
+      - type: bind
+        source: ${MUSIC_FLAC_DIR:-/mnt/nas/music-flac}
+        target: ${MUSIC_FLAC_DIR:-/mnt/nas/music-flac}
+        bind: { propagation: rslave }
+      - type: bind
+        source: ${MUSIC_MP3_DIR:-/mnt/nas/music}
+        target: ${MUSIC_MP3_DIR:-/mnt/nas/music}
+        bind: { propagation: rslave }
+      - type: bind
+        source: ${MOVIES_DIR:-/mnt/nas/movies}
+        target: ${MOVIES_DIR:-/mnt/nas/movies}
+        bind: { propagation: rslave }
+      - type: bind
+        source: ${TV_DIR:-/mnt/nas/tv}
+        target: ${TV_DIR:-/mnt/nas/tv}
+        bind: { propagation: rslave }
+
+  picard:
+    profiles: [picard]
+    image: jlesage/musicbrainz-picard:latest
+    container_name: picard
+    restart: unless-stopped
+    ports:
+      - "${PICARD_PUBLIC_PORT:-5800}:5800"
+    environment:
+      USER_ID: "1001"
+      GROUP_ID: "1001"
+      TZ: ${TZ:-Etc/UTC}
+    volumes:
+      - ${PICARD_CONFIG_DIR:-/home/arm/picard}:/config
+      - ${MUSIC_STAGING:-/home/arm/music}:/storage   # the music staging folder

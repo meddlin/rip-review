@@ -1,0 +1,6 @@
+---
+# Install with: ansible-galaxy collection install -r requirements.yml
+collections:
+  - name: ansible.posix       # mount
+  - name: community.general  # timezone, pipx
+  - name: community.docker   # docker_compose_v2

@@ -1,0 +1,133 @@
+---
+# ARM in Docker. Finished rips stay on the VM's disk (the review staging area):
+#   music  -> {{ arm_home }}/music/<Artist>/<Album>/            (FLAC)
+#   movies -> {{ arm_home }}/media/completed/movies/<Title (Year)>/
+#   tv     -> {{ arm_home }}/media/completed/tv/<Title>/
+#   ???    -> {{ arm_home }}/media/completed/unidentified/<Title>/
+# Nothing reaches the NAS until you approve it in rip-review.
+
+- name: Create ARM folders (ARM refuses to start unless the arm user owns them)
+  ansible.builtin.file:
+    path: "{{ arm_home }}/{{ item }}"
+    state: directory
+    owner: arm
+    group: arm
+    mode: "0750"
+  loop:
+    - ""
+    - config
+    - db
+    - logs
+    - music
+    - media
+    - media/raw
+    - media/transcode
+    - media/completed
+    - media/rejected     # rip-review moves rejected rips here instead of deleting them
+    - .MakeMKV
+
+- name: Create disc mount points (same as ARM's docker-setup.sh)
+  ansible.builtin.file:
+    path: "/mnt{{ item }}"
+    state: directory
+    owner: arm
+    group: arm
+    mode: "0755"
+  loop: "{{ arm_drives }}"
+
+- name: Find which optical drives are present
+  ansible.builtin.stat:
+    path: "{{ item }}"
+  loop: "{{ arm_drives }}"
+  register: arm_drive_stat
+
+- name: Note the drives that are present
+  ansible.builtin.set_fact:
+    arm_present_drives: "{{ arm_drive_stat.results | selectattr('stat.exists') | map(attribute='item') | list }}"
+
+- name: Warn when no optical drive is visible
+  ansible.builtin.debug:
+    msg: >-
+      WARNING: none of {{ arm_drives }} exist on this VM. ARM will start but cannot rip.
+      Pass the USB drive through to the VM (Proxmox: VM > Hardware > Add > USB Device), check
+      'lsscsi -g' on the VM, then re-run: ./setup.sh --tags arm
+  when: arm_present_drives | length == 0
+
+- name: Create the compose project folder
+  ansible.builtin.file:
+    path: /opt/arm-docker
+    state: directory
+    mode: "0755"
+
+- name: Write the ARM compose file
+  ansible.builtin.template:
+    src: compose.yml.j2
+    dest: /opt/arm-docker/compose.yml
+    mode: "0644"
+  register: arm_compose
+
+- name: Start ARM
+  community.docker.docker_compose_v2:
+    project_src: /opt/arm-docker
+    state: present
+    pull: missing
+  register: arm_started
+
+# On its first start ARM copies its default arm.yaml and abcde.conf into the config folder.
+# We wait for them, then change only the settings we care about.
+- name: Wait for ARM to create its default config files
+  ansible.builtin.wait_for:
+    path: "{{ arm_home }}/config/{{ item }}"
+    timeout: 180
+  loop: [arm.yaml, abcde.conf]
+
+- name: Set ARM settings in arm.yaml
+  ansible.builtin.lineinfile:
+    path: "{{ arm_home }}/config/arm.yaml"
+    regexp: "^{{ item.key }}:"
+    line: "{{ item.key }}: {{ item.value }}"
+  loop: "{{ arm_yaml_settings | dict2items }}"
+  loop_control:
+    label: "{{ item.key }}"
+  no_log: "{{ 'API_KEY' in item.key }}"
+  notify: Restart ARM
+  vars:
+    arm_yaml_settings:
+      METADATA_PROVIDER: '"{{ arm_metadata_provider }}"'
+      OMDB_API_KEY: '"{{ omdb_api_key }}"'
+      TMDB_API_KEY: '"{{ tmdb_api_key }}"'
+      MINLENGTH: '"{{ arm_min_length }}"'               # keep bonus features (ARM default: 600)
+      MANUAL_WAIT: "{{ arm_manual_wait | lower }}"
+      MANUAL_WAIT_TIME: "{{ arm_manual_wait_time }}"
+      GET_AUDIO_TITLE: '"musicbrainz"'
+      COMPLETED_PATH: '"/home/arm/media/completed/"'   # local staging, reviewed before it reaches the NAS
+      EXTRAS_SUB: '"extras"'                           # Jellyfin/Plex/Emby recognise an "extras" folder
+      AUTO_EJECT: "true"
+
+- name: Set CD ripping settings in abcde.conf
+  ansible.builtin.lineinfile:
+    path: "{{ arm_home }}/config/abcde.conf"
+    regexp: "^#?\\s*{{ item.key }}="
+    line: "{{ item.key }}={{ item.value }}"
+  loop: "{{ abcde_settings | dict2items }}"
+  loop_control:
+    label: "{{ item.key }}={{ item.value }}"
+  notify: Restart ARM
+  vars:
+    abcde_settings:
+      CDDBMETHOD: musicbrainz
+      # ARM's default leaves this unset, and abcde then falls back to Ogg Vorbis
+      OUTPUTTYPE: flac
+      FLACOPTS: "'-8 -f'"
+      INTERACTIVE: "n"
+      EJECTCD: "y"
+      PADTRACKS: "y"
+      OUTPUTDIR: '"/home/arm/music/"'
+      # ARM's default also writes a playlist; it would be left behind in staging
+      ACTIONS: musicbrainz,read,encode,tag,move,clean,getalbumart,embedalbumart
+
+- name: Show the ARM web UI address
+  ansible.builtin.debug:
+    msg: >-
+      ARM web UI: http://{{ ansible_host | default(inventory_hostname) }}:{{ arm_web_port }}
+      (first login admin / password; change it right away)

@@ -322,7 +322,7 @@ function VideoReview() {
         <section className="panel stack">
           <h3 style={{ margin: 0 }}>Look up on TMDb</h3>
           {!session.config.tmdbConfigured ? (
-            <p className="muted">Add a TMDb API key to the vault to search titles and get episode names.</p>
+            <p className="muted">Set TMDB_API_KEY in .env to search titles and get episode names.</p>
           ) : (
             <>
               <form

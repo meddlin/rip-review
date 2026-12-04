@@ -1,0 +1,43 @@
+---
+- name: Install base packages
+  ansible.builtin.apt:
+    name:
+      - qemu-guest-agent   # lets Proxmox see the VM's IP and shut it down cleanly
+      - lsscsi             # list optical drives: lsscsi -g
+      - python3
+      - curl
+      - ca-certificates
+      - htop
+    state: present
+    update_cache: true
+    cache_valid_time: 3600
+
+- name: Start the QEMU guest agent
+  ansible.builtin.service:
+    name: qemu-guest-agent
+    state: started
+    enabled: true
+  # The agent only starts once "QEMU Guest Agent" is enabled on the VM in Proxmox
+  failed_when: false
+
+- name: Set the timezone
+  community.general.timezone:
+    name: "{{ timezone }}"
+
+# The arm user owns everything ARM and rip-review write: staging folders and NAS files.
+# rip-review's container runs as this UID/GID (1001).
+- name: Create the arm group
+  ansible.builtin.group:
+    name: arm
+    gid: "{{ arm_gid }}"
+
+- name: Create the arm user
+  ansible.builtin.user:
+    name: arm
+    uid: "{{ arm_uid }}"
+    group: arm
+    groups: [cdrom, video]
+    append: true
+    home: "{{ arm_home }}"
+    shell: /bin/bash
+    password_lock: true   # no password login; use sudo -iu arm

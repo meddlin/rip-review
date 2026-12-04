@@ -1,4 +1,4 @@
-// All settings come from environment variables (set by the Ansible-generated .env).
+// All settings come from environment variables (deploy/.env.example lists and explains them).
 const env = (name: string, fallback = '') => process.env[name] ?? fallback
 const num = (name: string, fallback: number) => {
   const v = Number(process.env[name])

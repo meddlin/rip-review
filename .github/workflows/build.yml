@@ -3,10 +3,11 @@
 #   typecheck  - npm build and type check
 #   image      - builds the Docker image and checks that it starts and serves the login page
 #   pinned-actions - fails if a workflow uses an action by a tag or branch instead of a commit SHA
+#   host-setup - shellcheck on host/setup.sh and ansible-lint on the host/ playbook
 # On main and on version tags (v1.2.3) it then publishes the image to GitHub Container Registry:
 #   main   -> ghcr.io/<owner>/rip-review:latest and :<commit sha>
 #   v1.2.3 -> ghcr.io/<owner>/rip-review:1.2.3 and :<commit sha>
-# The homelab ripping-vm playbook pulls the tag set in its rip_review_version variable.
+# Hosts run the tag set in RIP_REVIEW_VERSION (deploy/.env) or rip_review_version (host/settings.yml).
 # Every action is pinned to a full commit SHA, with the release it came from in a trailing comment,
 # because tags can be moved to different code. Dependabot (.github/dependabot.yml) opens PRs when
 # the actions have newer versions, and updates the SHA and the comment together.
@@ -88,6 +89,7 @@ jobs:
             fpcalc -version
             rsync --version | head -n1
             findmnt --version
+            review-rips status
           '
 
       - name: Start the app and load the login page
@@ -117,8 +119,26 @@ jobs:
           persist-credentials: false
       - run: bash .github/scripts/check-pinned-actions.sh
 
+  host-setup:
+    name: Host setup script and playbook
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - name: shellcheck setup.sh
+        run: shellcheck host/setup.sh
+      - name: ansible-lint
+        working-directory: host
+        # One virtualenv for ansible-galaxy and ansible-lint, so the lint sees the collections
+        run: |
+          python3 -m venv "$RUNNER_TEMP/lint"
+          "$RUNNER_TEMP/lint/bin/pip" install --quiet ansible-lint
+          "$RUNNER_TEMP/lint/bin/ansible-galaxy" collection install -r requirements.yml
+          "$RUNNER_TEMP/lint/bin/ansible-lint" --offline
+
   publish:
-    needs: [unit-tests, typecheck, image, pinned-actions]
+    needs: [unit-tests, typecheck, image, pinned-actions, host-setup]
     if: github.event_name == 'push'
     runs-on: ubuntu-latest
     permissions:

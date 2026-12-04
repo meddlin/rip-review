@@ -1,0 +1,75 @@
+---
+# Sets up a Debian/Ubuntu VM for rip-review: the arm user, NAS mounts, Docker, ARM, and
+# rip-review itself. Run it with ./setup.sh (which checks your settings first).
+# Safe to re-run at any time. Run one part with: ./setup.sh --tags arm
+- name: Set up the ripping VM
+  hosts: ripper
+  become: true
+
+  pre_tasks:
+    - name: Check the VM runs Debian or Ubuntu
+      ansible.builtin.assert:
+        that: ansible_facts['os_family'] == "Debian"
+        fail_msg: "This playbook supports Debian and Ubuntu only (found {{ ansible_facts['distribution'] }})."
+        quiet: true
+      tags: always
+
+    # Nothing on the VM has changed yet; stop with a clear list of what to fix in settings.yml.
+    - name: Check settings.yml
+      ansible.builtin.assert:
+        that: settings_problems | length == 0
+        fail_msg: "Fix these in settings.yml, then re-run ./setup.sh:\n- {{ settings_problems | join('\n- ') }}"
+        quiet: true
+      vars:
+        share_keys: [music_flac, music_mp3, movies, tv]
+        settings_problems: >-
+          {{
+            (['nas_shares needs all four shares: ' ~ share_keys | join(', ')]
+               if share_keys | difference(nas_shares.keys()) else [])
+            + (['nas_shares still has the example NAS address (nas.example)']
+               if nas_shares.values() | select('search', 'nas.example') | list else [])
+            + (['nas_protocol must be nfs or cifs'] if nas_protocol not in ['nfs', 'cifs'] else [])
+            + (['nas_username and nas_password are needed for SMB (nas_protocol: cifs)']
+               if nas_protocol == 'cifs' and not (nas_username and nas_password) else [])
+            + (['arm_metadata_provider is tmdb, so set tmdb_api_key (or switch to omdb and set omdb_api_key)']
+               if arm_metadata_provider == 'tmdb' and not tmdb_api_key else [])
+            + (['arm_metadata_provider is omdb, so set omdb_api_key']
+               if arm_metadata_provider == 'omdb' and not omdb_api_key else [])
+            + (["app_password, tmdb_api_key and musicbrainz_contact can't contain a single quote (')"]
+               if (app_password ~ tmdb_api_key ~ musicbrainz_contact) is search("'") else [])
+          }}
+      tags: always
+
+    - name: Warn when rip-review has no password
+      ansible.builtin.debug:
+        msg: "app_password is empty: anyone on your network can use rip-review. Set it in settings.yml and re-run to add a sign-in."
+      when: not app_password
+      tags: always
+
+  roles:
+    - { role: base, tags: base }
+    - { role: nas, tags: nas }
+    - { role: docker, tags: docker }
+    - { role: arm, tags: arm }
+    - { role: rip_review, tags: rip_review }
+
+  post_tasks:
+    - name: What's left to do by hand
+      ansible.builtin.debug:
+        msg: |-
+          Done. Open:
+            rip-review  http://{{ ansible_host | default(inventory_hostname) }}:{{ rip_review_port }}
+            ARM         http://{{ ansible_host | default(inventory_hostname) }}:{{ arm_web_port }}
+          {% if picard_enabled %}  Picard      http://{{ ansible_host | default(inventory_hostname) }}:{{ picard_port }}
+          {% endif %}
+
+          By hand, once:
+            1. ARM: log in as admin / password and change the password.
+          {% if picard_enabled %}  2. Picard: Options > File naming, turn off "Rename files" and "Move files"
+                 (rip-review and beets do the filing).
+          {% endif %}
+          {% if arm_present_drives is defined and arm_present_drives | length == 0 %}  ! No optical drive was found on the VM. Pass the USB drive through,
+              then re-run: ./setup.sh --tags arm
+          {% endif %}
+          Then insert a disc; it shows up in rip-review's queue about 10 minutes after ARM ejects it.
+      tags: always

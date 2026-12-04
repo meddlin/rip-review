@@ -1,0 +1,36 @@
+---
+# Docker Engine from Docker's own apt repository (ARM does not work with the snap version).
+- name: Remove conflicting distro Docker packages
+  ansible.builtin.apt:
+    name: [docker.io, docker-compose, docker-doc, podman-docker]
+    state: absent
+
+- name: Install the library Ansible needs to manage apt sources
+  ansible.builtin.apt:
+    name: python3-debian
+    state: present
+    update_cache: true
+
+- name: Add Docker's apt repository and signing key
+  ansible.builtin.deb822_repository:
+    name: docker
+    types: deb
+    uris: "https://download.docker.com/linux/{{ ansible_facts['distribution'] | lower }}"
+    suites: "{{ ansible_facts['distribution_release'] }}"
+    components: stable
+    architectures: "{{ docker_arch[ansible_facts['architecture']] | default(ansible_facts['architecture']) }}"
+    signed_by: "https://download.docker.com/linux/{{ ansible_facts['distribution'] | lower }}/gpg"
+  vars:
+    docker_arch: { x86_64: amd64, aarch64: arm64 }
+
+- name: Install Docker Engine and the compose plugin
+  ansible.builtin.apt:
+    name: [docker-ce, docker-ce-cli, containerd.io, docker-buildx-plugin, docker-compose-plugin]
+    state: present
+    update_cache: true
+
+- name: Start Docker
+  ansible.builtin.service:
+    name: docker
+    state: started
+    enabled: true

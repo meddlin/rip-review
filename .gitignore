@@ -4,3 +4,5 @@ node_modules/
 .tanstack/
 dist/
 src/routeTree.gen.ts
+host/inventory.ini
+host/settings.yml
