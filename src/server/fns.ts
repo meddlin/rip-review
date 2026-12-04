@@ -1,0 +1,434 @@
+// Server functions used by the pages. Every one (except login/state) requires a session.
+import { promises as fs } from 'node:fs'
+import path from 'node:path'
+import { createMiddleware, createServerFn } from '@tanstack/react-start'
+import { AUDIO_EXT, findDuplicates, folderName, guessRoles, parseFolderName, parseMbid, type VideoRole } from '../lib/media'
+import { planVideoSave, type VideoSaveInput } from '../lib/plan'
+import { armJobs } from './arm'
+import { armJobForFolder } from './armdb'
+import { isAuthed, login, logout, requireAuth } from './auth'
+import * as beets from './beets'
+import { config, publicConfig } from './config'
+import { recentSaves, recordSave, savesForLabel } from './history'
+import { moveFile, mountProblems, nextEpisode, renameInLibrary, scanMovies, scanShows } from './library'
+import { getRelease, searchReleases } from './musicbrainz'
+import { probe } from './probe'
+import { armBusyOnDisk, listAlbumRips, listVideoRips, readAlbum, videoFiles, type RipKind } from './staging'
+import { addTask, listTasks, lockedPaths } from './tasks'
+import { searchTmdb, tmdbSeason } from './tmdb'
+import { assertInside, dirSize, exists, fromId, removeEmptyDirs } from './util'
+
+const authed = createMiddleware({ type: 'function' }).server(({ next }) => {
+  requireAuth()
+  return next()
+})
+// (Each server function calls createServerFn directly: Start's compiler only recognizes that form.)
+
+// ------------------------------------------------------------------ auth --
+
+export const getSessionState = createServerFn({ method: 'GET' }).handler(async () => ({
+  authed: isAuthed(),
+  config: publicConfig(),
+}))
+
+export const signIn = createServerFn({ method: 'POST' })
+  .validator((d: { password: string }) => d)
+  .handler(async ({ data }) => ({ ok: login(String(data.password ?? '')) }))
+
+export const signOut = createServerFn({ method: 'POST' }).handler(async () => {
+  logout()
+  return { ok: true }
+})
+
+// ----------------------------------------------------------------- queue --
+
+async function duplicateHints(title: string, year: string, label: string, videoType: string) {
+  const hints: string[] = []
+  if (title) {
+    if (videoType !== 'series') for (const m of findDuplicates(await scanMovies(), { title, year, tmdbId: null })) hints.push(`Movies: ${m.name}`)
+    if (videoType !== 'movie') for (const s of findDuplicates(await scanShows(), { title, year: '', tmdbId: null })) hints.push(`TV: ${s.name}`)
+  }
+  for (const s of savesForLabel(label)) hints.push(`Disc "${label}" was saved before as ${s.title}${s.year ? ` (${s.year})` : ''} on ${s.saved_at.slice(0, 10)}`)
+  return [...new Set(hints)]
+}
+
+export const getQueue = createServerFn({ method: 'GET' }).middleware([authed]).handler(async () => {
+  const locked = lockedPaths()
+  const [albums, videos, arm, busy] = await Promise.all([listAlbumRips(), listVideoRips(), armJobs(), armBusyOnDisk()])
+  const armActive = await Promise.all(
+    arm.jobs.map(async (j) => ({ ...j, duplicates: j.discType === 'music' ? [] : await duplicateHints(j.title, j.year, j.label, j.videoType) })),
+  )
+  let rejectedCount = 0
+  try {
+    rejectedCount = (await fs.readdir(config.rejected)).filter((n) => !n.startsWith('.')).length
+  } catch {}
+  return {
+    albums: albums.filter((a) => !locked.has(a.dir)),
+    videos: videos.filter((v) => !locked.has(v.folder)),
+    arm: { jobs: armActive, error: arm.error },
+    armBusy: busy,
+    tasks: listTasks(),
+    rejectedCount,
+  }
+})
+
+export const getTasks = createServerFn({ method: 'GET' }).middleware([authed]).handler(async () => listTasks())
+
+// ------------------------------------------------------------- video rip --
+
+function videoRipPath(id: string) {
+  const folder = fromId(config.completed, id)
+  const kind = path.relative(config.completed, folder).split(path.sep)[0] as RipKind
+  if (!['movies', 'tv', 'unidentified'].includes(kind)) throw new Error('Unknown rip')
+  return { folder, kind }
+}
+
+export const getVideoRip = createServerFn({ method: 'GET' }).middleware([authed])
+  .validator((d: { id: string }) => d)
+  .handler(async ({ data }) => {
+    const { folder, kind } = videoRipPath(data.id)
+    if (!(await exists(folder))) throw new Error('This rip is no longer in staging.')
+    const rels = await videoFiles(folder)
+    const files = await Promise.all(
+      rels.map(async (rel) => {
+        const p = path.join(folder, rel)
+        const st = await fs.stat(p)
+        return { rel, size: st.size, length: (await probe(p)).duration }
+      }),
+    )
+    const armJob = armJobForFolder(folder)
+    const parsed = kind === 'unidentified' ? { title: '', year: '', tmdbId: null } : parseFolderName(path.basename(folder))
+    const type: 'movie' | 'tv' = kind === 'tv' || armJob?.videoType === 'series' ? 'tv' : 'movie'
+    return {
+      id: data.id,
+      kind,
+      name: path.basename(folder),
+      label: armJob?.label ?? '',
+      imdbId: armJob?.imdbId ?? '',
+      title: parsed.title,
+      year: parsed.year,
+      type,
+      files,
+      guessed: { movie: guessRoles(files.map((f) => f.length), 'movie'), tv: guessRoles(files.map((f) => f.length), 'tv') },
+    }
+  })
+
+/** Duplicates and existing-show info for the title currently typed in the review form. */
+export const checkVideoTarget = createServerFn({ method: 'GET' }).middleware([authed])
+  .validator((d: { type: 'movie' | 'tv'; title: string; year: string; tmdbId: string | null; label: string; season: number }) => d)
+  .handler(async ({ data }) => {
+    if (data.type === 'movie') {
+      const dups = findDuplicates(await scanMovies(), data)
+      return {
+        duplicates: dups.map((d) => ({ name: d.name, files: d.files })),
+        history: savesForLabel(data.label),
+        existingShowFolder: null,
+        nextEpisode: 1,
+      }
+    }
+    const shows = findDuplicates(await scanShows(), { ...data, year: data.tmdbId ? data.year : '' })
+    const show = shows[0]
+    return {
+      duplicates: [],
+      history: savesForLabel(data.label),
+      existingShowFolder: show?.name ?? null,
+      nextEpisode: nextEpisode(show, data.season),
+      seasons: show?.seasons.map((s) => ({ season: s.season, episodes: s.episodes.map((e) => e.episode) })) ?? [],
+    }
+  })
+
+export const tmdbSearch = createServerFn({ method: 'GET' }).middleware([authed])
+  .validator((d: { type: 'movie' | 'tv'; query: string; year: string }) => d)
+  .handler(async ({ data }) => searchTmdb(data.type, data.query, data.year))
+
+export const tmdbEpisodes = createServerFn({ method: 'GET' }).middleware([authed])
+  .validator((d: { tvId: string; season: number }) => d)
+  .handler(async ({ data }) => tmdbSeason(data.tvId, data.season))
+
+type SaveVideoData = Omit<VideoSaveInput, 'existingShowFolder' | 'existingMovieFolder'> & { id: string; label: string }
+
+async function prepareVideoSave(data: SaveVideoData) {
+  const { folder, kind } = videoRipPath(data.id)
+  const actual = new Set(await videoFiles(folder))
+  for (const f of data.files) if (!actual.has(f.rel)) throw new Error(`Unknown file ${f.rel}`)
+  let existingShowFolder: string | null = null
+  let existingMovieFolder: string | null = null
+  if (data.type === 'tv') existingShowFolder = findDuplicates(await scanShows(), { title: data.title, year: data.tmdbId ? data.year : '', tmdbId: data.tmdbId })[0]?.name ?? null
+  else if (data.versionLabel?.trim()) existingMovieFolder = findDuplicates(await scanMovies(), data)[0]?.name ?? null
+  const plan = planVideoSave({ ...data, existingShowFolder, existingMovieFolder })
+  const root = data.type === 'movie' ? config.moviesDir : config.tvDir
+  const conflicts: string[] = []
+  for (const m of plan.moves) if (await exists(path.join(root, m.dest))) conflicts.push(m.dest)
+  return { folder, kind, plan, root, conflicts, problems: await mountProblems([root]) }
+}
+
+export const previewVideoSave = createServerFn({ method: 'POST' }).middleware([authed])
+  .validator((d: SaveVideoData) => d)
+  .handler(async ({ data }) => {
+    const p = await prepareVideoSave(data)
+    return { plan: p.plan, conflicts: p.conflicts, problems: p.problems }
+  })
+
+export const saveVideo = createServerFn({ method: 'POST' }).middleware([authed])
+  .validator((d: SaveVideoData) => d)
+  .handler(async ({ data }) => {
+    const p = await prepareVideoSave(data)
+    if (p.plan.errors.length) throw new Error(p.plan.errors.join(' '))
+    if (p.problems.length) throw new Error(p.problems.join(' '))
+    if (p.conflicts.length) throw new Error(`Already on the NAS: ${p.conflicts.join(', ')}`)
+    const sizes = await Promise.all(p.plan.moves.map(async (m) => (await fs.stat(path.join(p.folder, m.rel))).size))
+    const total = sizes.reduce((a, b) => a + b, 0) || 1
+    const task = addTask(`Save ${p.plan.folder}`, [p.folder], async (update) => {
+      let done = 0
+      for (const [i, m] of p.plan.moves.entries()) {
+        update({ message: `Copying ${m.dest}` })
+        await moveFile(path.join(p.folder, m.rel), path.join(p.root, m.dest), (pct) =>
+          update({ progress: Math.round(((done + (sizes[i] * pct) / 100) / total) * 100) }),
+        )
+        done += sizes[i]
+      }
+      await removeEmptyDirs(p.folder)
+      const leftovers = await fs.readdir(p.folder).catch(() => [] as string[])
+      if (leftovers.length) await moveToRejected(p.folder, p.kind)
+      else await fs.rmdir(p.folder).catch(() => {})
+      recordSave({ kind: data.type, label: data.label || null, title: data.title, year: data.year, tmdb_id: data.tmdbId, mb_albumid: null, nas_path: path.join(p.root, p.plan.folder) })
+      return `Saved ${p.plan.moves.length} file(s) to ${path.join(p.root, p.plan.folder)}${leftovers.length ? '; the rest moved to Rejected' : ''}.`
+    })
+    return { taskId: task.id }
+  })
+
+// -------------------------------------------------------------- rejected --
+
+const ORIGIN = '.rip-review-origin'
+
+async function moveToRejected(src: string, kind: string) {
+  const stamp = new Date().toISOString().replace(/[-:]/g, '').slice(0, 15)
+  const dest = path.join(config.rejected, `${kind}-${path.basename(src)}-${stamp}`)
+  await fs.mkdir(config.rejected, { recursive: true })
+  await fs.rename(src, dest)
+  await fs.writeFile(path.join(dest, ORIGIN), src)
+  return dest
+}
+
+export const rejectRip = createServerFn({ method: 'POST' }).middleware([authed])
+  .validator((d: { kind: 'video' | 'album'; id: string }) => d)
+  .handler(async ({ data }) => {
+    if (data.kind === 'video') {
+      const { folder, kind } = videoRipPath(data.id)
+      if (lockedPaths().has(folder)) throw new Error('This rip is being saved.')
+      return { dest: await moveToRejected(folder, kind) }
+    }
+    const dir = fromId(config.musicStaging, data.id)
+    if (lockedPaths().has(dir)) throw new Error('This album is being imported.')
+    const dest = await moveToRejected(dir, 'music')
+    await removeEmptyDirs(config.musicStaging)
+    return { dest }
+  })
+
+export const listRejected = createServerFn({ method: 'GET' }).middleware([authed]).handler(async () => {
+  let names: string[] = []
+  try {
+    names = (await fs.readdir(config.rejected)).filter((n) => !n.startsWith('.'))
+  } catch {}
+  return Promise.all(
+    names.sort().map(async (name) => {
+      const p = path.join(config.rejected, name)
+      const origin = await fs.readFile(path.join(p, ORIGIN), 'utf8').catch(() => null)
+      const st = await fs.stat(p)
+      return { name, size: st.isDirectory() ? await dirSize(p) : st.size, origin, modified: st.mtimeMs }
+    }),
+  )
+})
+
+export const restoreRejected = createServerFn({ method: 'POST' }).middleware([authed])
+  .validator((d: { name: string }) => d)
+  .handler(async ({ data }) => {
+    const src = path.join(config.rejected, data.name)
+    assertInside(config.rejected, src)
+    const origin = (await fs.readFile(path.join(src, ORIGIN), 'utf8').catch(() => '')).trim()
+    const dest = origin || path.join(config.completed, 'unidentified', data.name)
+    if (!dest.startsWith(config.completed + path.sep) && !dest.startsWith(config.musicStaging + path.sep)) throw new Error('Unknown origin')
+    if (await exists(dest)) throw new Error(`${dest} already exists in staging.`)
+    await fs.mkdir(path.dirname(dest), { recursive: true })
+    await fs.rm(path.join(src, ORIGIN), { force: true })
+    await fs.rename(src, dest)
+    return { dest }
+  })
+
+export const deleteRejected = createServerFn({ method: 'POST' }).middleware([authed])
+  .validator((d: { name: string }) => d)
+  .handler(async ({ data }) => {
+    const target = path.join(config.rejected, data.name)
+    assertInside(config.rejected, target)
+    await fs.rm(target, { recursive: true, force: true })
+    return { ok: true }
+  })
+
+// ----------------------------------------------------------------- music --
+
+export const getAlbumRip = createServerFn({ method: 'GET' }).middleware([authed])
+  .validator((d: { id: string }) => d)
+  .handler(async ({ data }) => {
+    const dir = fromId(config.musicStaging, data.id)
+    if (!(await exists(dir))) throw new Error('This album is no longer in staging.')
+    const album = await readAlbum(dir)
+    return { id: data.id, rel: path.relative(config.musicStaging, dir), ...album }
+  })
+
+export const mbSearch = createServerFn({ method: 'GET' }).middleware([authed])
+  .validator((d: { artist: string; album: string; tracks?: number }) => d)
+  .handler(async ({ data }) => searchReleases(data))
+
+export const mbRelease = createServerFn({ method: 'GET' }).middleware([authed])
+  .validator((d: { idOrUrl: string }) => d)
+  .handler(async ({ data }) => {
+    const id = parseMbid(data.idOrUrl)
+    if (!id) throw new Error('Not a MusicBrainz release ID or URL.')
+    const [release, inLibrary] = await Promise.all([getRelease(id), beets.albumsByMbid(id)])
+    return { release, inLibrary }
+  })
+
+export const importAlbum = createServerFn({ method: 'POST' }).middleware([authed])
+  .validator((d: { id: string; mbid: string | null; title: string; year: string }) => d)
+  .handler(async ({ data }) => {
+    const dir = fromId(config.musicStaging, data.id)
+    const problems = await mountProblems([config.musicFlacDir, config.musicMp3Dir])
+    if (problems.length) throw new Error(problems.join(' '))
+    if (data.mbid && (await beets.albumsByMbid(data.mbid)).length) throw new Error('This release is already in the music library.')
+    const task = addTask(`Import ${data.title || path.basename(dir)}`, [dir], async (update) => {
+      update({ message: 'Tagging and filing with beets (cover art, genre)...' })
+      await beets.importAlbum(dir, data.mbid)
+      update({ progress: 60, message: 'Making the MP3 copy for Navidrome...' })
+      await beets.syncMp3(data.mbid ? [`mb_albumid:${data.mbid}`] : [])
+      // abcde leaves cover art and similar files behind
+      for (const f of await fs.readdir(dir).catch(() => [] as string[])) {
+        if (!AUDIO_EXT.has(path.extname(f).toLowerCase())) await fs.rm(path.join(dir, f), { force: true, recursive: true })
+      }
+      await removeEmptyDirs(config.musicStaging)
+      recordSave({ kind: 'music', label: null, title: data.title, year: data.year, tmdb_id: null, mb_albumid: data.mbid, nas_path: config.musicFlacDir })
+      return 'Imported to the FLAC library and MP3 copy made.'
+    })
+    return { taskId: task.id }
+  })
+
+// --------------------------------------------------------------- library --
+
+export const getLibrary = createServerFn({ method: 'GET' }).middleware([authed])
+  .validator((d: { type: 'movies' | 'tv' | 'music'; search: string }) => d)
+  .handler(async ({ data }) => {
+    const q = data.search.trim().toLowerCase()
+    const movies = data.type === 'movies' ? (await scanMovies()).filter((m) => !q || m.name.toLowerCase().includes(q)) : []
+    const shows = data.type === 'tv' ? (await scanShows()).filter((s) => !q || s.name.toLowerCase().includes(q)) : []
+    const albums = data.type === 'music' ? await beets.libraryAlbums(data.search) : []
+    return { type: data.type, movies, shows, albums }
+  })
+
+export const renameMovie = createServerFn({ method: 'POST' }).middleware([authed])
+  .validator((d: { name: string; title: string; year: string; tmdbId: string | null; includeTmdbId: boolean }) => d)
+  .handler(async ({ data }) => {
+    const from = path.join(config.moviesDir, data.name)
+    assertInside(config.moviesDir, from)
+    const old = parseFolderName(data.name)
+    const oldStem = old.year ? `${old.title} (${old.year})` : old.title
+    const newStem = data.year ? `${data.title.trim()} (${data.year})` : data.title.trim()
+    const to = path.join(config.moviesDir, folderName(data.title.trim(), data.year, data.tmdbId, data.includeTmdbId))
+    if (!data.title.trim()) throw new Error('Title is required.')
+    // Rename "Old (Year).mkv" / "Old (Year) - 4K.mkv" inside the folder first
+    for (const f of await fs.readdir(from)) {
+      if (f.startsWith(oldStem) && oldStem !== newStem) await renameInLibrary(config.moviesDir, path.join(from, f), path.join(from, newStem + f.slice(oldStem.length)))
+    }
+    await renameInLibrary(config.moviesDir, from, to)
+    return { name: path.basename(to) }
+  })
+
+export const renameShow = createServerFn({ method: 'POST' }).middleware([authed])
+  .validator((d: { name: string; title: string; year: string; tmdbId: string | null; includeTmdbId: boolean }) => d)
+  .handler(async ({ data }) => {
+    const from = path.join(config.tvDir, data.name)
+    assertInside(config.tvDir, from)
+    const oldTitle = parseFolderName(data.name).title
+    const title = data.title.trim()
+    if (!title) throw new Error('Title is required.')
+    if (oldTitle !== title) {
+      for (const s of await fs.readdir(from, { withFileTypes: true })) {
+        if (!s.isDirectory()) continue
+        for (const f of await fs.readdir(path.join(from, s.name))) {
+          if (f.startsWith(`${oldTitle} - `)) await renameInLibrary(config.tvDir, path.join(from, s.name, f), path.join(from, s.name, title + f.slice(oldTitle.length)))
+        }
+      }
+    }
+    const to = path.join(config.tvDir, folderName(title, data.year, data.tmdbId, data.includeTmdbId))
+    await renameInLibrary(config.tvDir, from, to)
+    return { name: path.basename(to) }
+  })
+
+/** Rename a season's episode files to new numbers/names, safely (via temporary names). */
+export const renumberSeason = createServerFn({ method: 'POST' }).middleware([authed])
+  .validator((d: { show: string; seasonFolder: string; season: number; episodes: { file: string; episode: number; name: string }[] }) => d)
+  .handler(async ({ data }) => {
+    const dir = path.join(config.tvDir, data.show, data.seasonFolder)
+    assertInside(config.tvDir, dir)
+    const showTitle = parseFolderName(data.show).title
+    const width = Math.max(2, String(Math.max(...data.episodes.map((e) => e.episode))).length)
+    const targets = data.episodes.map((e) => {
+      const ext = path.extname(e.file)
+      const name = e.name.trim() ? ` - ${e.name.trim().replace(/[\\/:*?"<>|]/g, '')}` : ''
+      return { from: e.file, to: `${showTitle} - S${String(data.season).padStart(2, '0')}E${String(e.episode).padStart(width, '0')}${name}${ext}` }
+    })
+    if (new Set(targets.map((t) => t.to.toLowerCase())).size !== targets.length) throw new Error('Two episodes would get the same name.')
+    const existing = new Set(await fs.readdir(dir))
+    for (const t of targets) if (!existing.has(t.from)) throw new Error(`${t.from} is not in this season.`)
+    const temp = targets.map((t, i) => ({ ...t, tmp: `.renumber-${Date.now()}-${i}${path.extname(t.from)}` }))
+    for (const t of temp) await fs.rename(path.join(dir, t.from), path.join(dir, t.tmp))
+    for (const t of temp) await fs.rename(path.join(dir, t.tmp), path.join(dir, t.to))
+    return { renamed: targets.filter((t) => t.from !== t.to).length }
+  })
+
+export const editAlbum = createServerFn({ method: 'POST' }).middleware([authed])
+  .validator((d: { id: string; fields: Record<string, string> }) => d)
+  .handler(async ({ data }) => {
+    const album = await beets.albumById(data.id)
+    const task = addTask(`Edit ${album.albumartist} - ${album.album}`, [], async (update) => {
+      update({ message: 'Updating tags...' })
+      // the MP3 folder is named after the current tags, so remove it before they change
+      await beets.removeMp3Copy(album.path)
+      await beets.modifyAlbum(data.id, data.fields)
+      update({ progress: 50, message: 'Rebuilding the MP3 copy...' })
+      await beets.syncMp3([`id:${data.id}`])
+      return 'Album updated and MP3 copy rebuilt.'
+    })
+    return { taskId: task.id }
+  })
+
+export const rematchAlbum = createServerFn({ method: 'POST' }).middleware([authed])
+  .validator((d: { id: string; mbid: string }) => d)
+  .handler(async ({ data }) => {
+    const mbid = parseMbid(data.mbid)
+    if (!mbid) throw new Error('Not a MusicBrainz release ID or URL.')
+    const album = await beets.albumById(data.id)
+    const task = addTask(`Re-match ${album.albumartist} - ${album.album}`, [], async (update) => {
+      update({ message: 'Re-tagging with the chosen release...' })
+      // the old MP3 folder is named after the old tags, so remove it before re-tagging
+      await beets.removeMp3Copy(album.path)
+      await beets.rematchAlbum(data.id, mbid)
+      update({ progress: 60, message: 'Rebuilding the MP3 copy...' })
+      await beets.syncMp3([`mb_albumid:${mbid}`])
+      return 'Album re-matched and MP3 copy rebuilt.'
+    })
+    return { taskId: task.id }
+  })
+
+export const rebuildAlbumMp3 = createServerFn({ method: 'POST' }).middleware([authed])
+  .validator((d: { id: string }) => d)
+  .handler(async ({ data }) => {
+    const album = await beets.albumById(data.id)
+    const task = addTask(`Rebuild MP3s: ${album.albumartist} - ${album.album}`, [], async () => {
+      await beets.rebuildMp3(data.id)
+      return 'MP3 copy rebuilt.'
+    })
+    return { taskId: task.id }
+  })
+
+export const getRecentSaves = createServerFn({ method: 'GET' }).middleware([authed]).handler(async () => recentSaves(50))
+
+export type VideoRoleT = VideoRole

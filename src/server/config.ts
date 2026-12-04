@@ -1,0 +1,55 @@
+// All settings come from environment variables (set by the Ansible-generated .env).
+const env = (name: string, fallback = '') => process.env[name] ?? fallback
+const num = (name: string, fallback: number) => {
+  const v = Number(process.env[name])
+  return Number.isFinite(v) && process.env[name] !== '' ? v : fallback
+}
+const bool = (name: string, fallback: boolean) => {
+  const v = process.env[name]
+  return v === undefined || v === '' ? fallback : ['1', 'true', 'yes', 'on'].includes(v.toLowerCase())
+}
+
+export const config = {
+  // Staging on the VM's disk (where ARM leaves finished rips)
+  musicStaging: env('MUSIC_STAGING', '/home/arm/music'),
+  completed: env('COMPLETED_DIR', '/home/arm/media/completed'),
+  rejected: env('REJECTED_DIR', '/home/arm/media/rejected'),
+  busyDirs: env('BUSY_DIRS', '/home/arm/media/raw /home/arm/media/transcode').split(/\s+/).filter(Boolean),
+
+  // Destinations on the NAS
+  musicFlacDir: env('MUSIC_FLAC_DIR', '/mnt/nas/music-flac'),
+  musicMp3Dir: env('MUSIC_MP3_DIR', '/mnt/nas/music'),
+  moviesDir: env('MOVIES_DIR', '/mnt/nas/movies'),
+  tvDir: env('TV_DIR', '/mnt/nas/tv'),
+  requireNetworkMount: bool('REQUIRE_NETWORK_MOUNT', true),
+
+  // A rip counts as finished once nothing in it changed for this long
+  settleMinutes: num('SETTLE_MINUTES', 10),
+
+  // App state (sqlite history, thumbnail cache, beets overlay)
+  stateDir: env('STATE_DIR', '/home/arm/rip-review'),
+
+  beet: env('BEET', 'beet'),
+  tmdbKey: env('TMDB_API_KEY'),
+  armUrl: env('ARM_URL', 'http://host.docker.internal:8080'), // server-side, for the job list
+  armPort: num('ARM_PUBLIC_PORT', 8080), // for links shown in the browser
+  picardPort: num('PICARD_PUBLIC_PORT', 0), // 0 = Picard not installed
+  musicbrainzContact: env('MUSICBRAINZ_CONTACT'),
+
+  appPassword: env('APP_PASSWORD'),
+  sessionSecret: env('SESSION_SECRET'),
+}
+
+export type PublicConfig = {
+  armPort: number
+  picardPort: number
+  tmdbConfigured: boolean
+  authEnabled: boolean
+}
+
+export const publicConfig = (): PublicConfig => ({
+  armPort: config.armPort,
+  picardPort: config.picardPort,
+  tmdbConfigured: Boolean(config.tmdbKey),
+  authEnabled: Boolean(config.appPassword),
+})
