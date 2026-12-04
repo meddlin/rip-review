@@ -38,13 +38,14 @@ Settings are environment variables; see `src/server/config.ts` (the role writes 
 
 ## Release
 
-GitHub Actions ([`.github/workflows/build.yml`](.github/workflows/build.yml)) runs three checks on every push and pull request:
+GitHub Actions ([`.github/workflows/build.yml`](.github/workflows/build.yml)) runs four checks on every push and pull request:
 
 - `Unit tests`: `npm test`
 - `Build and type check`: the build (which generates the route tree) and `tsc`
 - `image`: builds the Docker image, checks that beets, ffmpeg, fpcalc, rsync and findmnt run in it, and starts the app to make sure it serves the login page
+- `Actions pinned to commit SHAs`: fails if a workflow uses an action by a tag or branch (see below)
 
-Pull requests stop there; nothing is published. When all three pass on a push to `main` or a version tag, the workflow publishes the image to `ghcr.io/meddlin/rip-review`:
+Pull requests stop there; nothing is published. When all four pass on a push to `main` or a version tag, the workflow publishes the image to `ghcr.io/meddlin/rip-review`:
 
 - every push to `main`: tags `latest` and the commit SHA
 - a version tag (`git tag v0.2.0 && git push --tags`): tags `0.2.0` and the commit SHA
@@ -52,3 +53,13 @@ Pull requests stop there; nothing is published. When all three pass on a push to
 To deploy, set `rip_review_version` in homelab's `ripping-vm/group_vars/all/main.yml` to the tag you want and run `ansible-playbook site.yml --tags review_app`.
 
 The image's beets version is `BEETS_VERSION` in the workflow (also the image label `rip-review.beets-version`). The VM's `review-rips` CLI shares the same beets library database, so when you change it, change `beets_version` in homelab to match.
+
+### Pinned actions
+
+Every action in the workflows is pinned to a full commit SHA, with its release tag in a comment, because a tag like `@v4` can be moved to different code:
+
+```yaml
+- uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+```
+
+Dependabot's pull requests update the SHA and the comment together. To add or update an action by hand, look up the release's commit with `gh api repos/<owner>/<repo>/commits/<tag> --jq .sha`. Run [`.github/scripts/check-pinned-actions.sh`](.github/scripts/check-pinned-actions.sh) to check before you push; the `Actions pinned to commit SHAs` check runs the same script.
