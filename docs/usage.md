@@ -1,14 +1,15 @@
 # Using rip-review
 
-Insert discs as usual; ARM rips each one and ejects it. Then open `http://<host>:8090`. Rips only appear once nothing in them has changed for 10 minutes, so a disc that's still being written is never offered for review. Nothing reaches the NAS until you approve it, and nothing on the NAS is ever overwritten.
+Insert discs as usual; ARM rips each one and ejects it. Then open `http://<host>:8090`. Rips are only offered for review once nothing in them has changed for 10 minutes, so a disc that's still being written is never reviewed half-finished. Nothing reaches the NAS until you approve it, and nothing on the NAS is ever overwritten.
 
 Screenshots of every page: [`screenshots/`](screenshots/). Setup: [deploy.md](deploy.md).
 
 ## Queue
 
-- **Ripping now:** what ARM is working on. If the disc looks like something you already have (same title on the NAS, or the same disc label saved before), it's flagged with a link to the job in ARM so you can abandon it before it finishes.
-- **Waiting for review:** movie, TV, unidentified and music rips. Click one to review it.
-- Copies to the NAS and music imports run in the background; progress shows in the bottom-right corner.
+- **Ripping now:** what ARM is working on. If the disc looks like something you already have (same title on the NAS, or the same disc label saved before), it's flagged with a link to the job in ARM so you can abandon it before it finishes. Next to it, each of ARM's work folders shows how much MakeMKV (or HandBrake) has written, the file it's writing and its speed.
+- **Still being written:** rips in staging that changed in the last 10 minutes (`SETTLE_MINUTES`). Each shows the file being written and its speed, or, once it stops changing, a countdown until it's ready for review. They're on the ripper's disk, not the NAS.
+- **Waiting for review:** movie, TV, unidentified and music rips. Click one to review it. A rip stays here until you save or reject it.
+- Copies to the NAS and music imports run in the background; progress shows in the bottom-right corner. A copy to the NAS shows how much has been copied, the speed and the time left.
 
 ## Movies and TV
 

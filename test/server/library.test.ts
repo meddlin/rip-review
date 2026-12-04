@@ -143,9 +143,10 @@ describe('moveFile', () => {
       onLine('    579,500 100%  201.02MB/s    0:00:00 (xfr#1, to-chk=0/1)')
       return { code: 0, stdout: '', stderr: '' }
     })
-    const progress: number[] = []
+    const progress: { bytes: number; pct: number; rate: number | null }[] = []
     await moveFile(src, dest, (p) => progress.push(p))
-    expect(progress).toEqual([42, 100])
+    expect(progress.map((p) => p.pct)).toEqual([42, 100])
+    expect(progress[1]).toEqual({ bytes: 579500, pct: 100, rate: 201.02 * 1024 ** 2 })
     expect(proc.runStreaming).toHaveBeenCalledWith('rsync', ['-t', '--info=progress2', '--remove-source-files', src, dest], expect.any(Function))
     expect((await fs.stat(path.dirname(dest))).isDirectory()).toBe(true)
   })

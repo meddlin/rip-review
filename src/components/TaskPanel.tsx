@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { useRouter } from '@tanstack/react-router'
+import { etaSeconds, formatLength, formatRate, formatSize } from '~/lib/media'
 import { getTasks } from '~/server/fns'
 
 type Task = Awaited<ReturnType<typeof getTasks>>[number]
@@ -56,8 +57,25 @@ export function TaskPanel() {
               <div style={{ width: `${t.progress ?? 3}%` }} />
             </div>
           )}
+          {t.status === 'running' && t.transfer && <TransferLine {...t.transfer} />}
         </div>
       ))}
+    </div>
+  )
+}
+
+/** "4.2 GB of 31.0 GB · 112.4 MB/s · 4:05 left" for a copy to the NAS. */
+function TransferLine({ done, total, rate }: NonNullable<Task['transfer']>) {
+  const eta = etaSeconds(total - done, rate)
+  return (
+    <div className="meter-line muted">
+      <span className="num">
+        {formatSize(done)} of {formatSize(total)}
+      </span>
+      <span className="num">
+        {rate ? formatRate(rate) : '…'}
+        {eta !== null && ` · ${formatLength(eta)} left`}
+      </span>
     </div>
   )
 }

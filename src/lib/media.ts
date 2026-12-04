@@ -80,10 +80,17 @@ export function parseEpisode(fileName: string) {
   return m ? { season: Number(m[1]), episode: Number(m[2]) } : null
 }
 
-/** rsync --info=progress2 line -> percent (0-100), or null. */
-export function parseRsyncProgress(line: string): number | null {
-  const m = line.match(/^\s*[\d,.]+[KMGT]?\s+(\d{1,3})%/)
-  return m ? Math.min(100, Number(m[1])) : null
+export type RsyncProgress = { bytes: number; pct: number; rate: number | null }
+
+const BINARY_UNIT: Record<string, number> = { '': 1, K: 1024, M: 1024 ** 2, G: 1024 ** 3, T: 1024 ** 4 }
+
+/** rsync --info=progress2 line -> bytes copied so far, percent (0-100) and speed in bytes/s, or null. */
+export function parseRsyncProgress(line: string): RsyncProgress | null {
+  const m = line.match(/^\s*([\d,.]+)([KMGT]?)\s+(\d{1,3})%(?:\s+([\d.]+)([kKMGT]?)B\/s)?/)
+  if (!m) return null
+  const bytes = Math.round(Number(m[1].replace(/,/g, '')) * BINARY_UNIT[m[2]])
+  const rate = m[4] === undefined ? null : Number(m[4]) * BINARY_UNIT[m[5].toUpperCase()]
+  return { bytes, pct: Math.min(100, Number(m[3])), rate }
 }
 
 /** A MusicBrainz release id from a bare UUID or a musicbrainz.org URL. */
@@ -110,6 +117,28 @@ export function formatLength(seconds: number | null | undefined) {
   if (s >= 3600) return `${Math.floor(s / 3600)}h${String(Math.floor((s % 3600) / 60)).padStart(2, '0')}m`
   return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`
 }
+
+/** A folder that changed this recently counts as being written, even before two samples give a rate. */
+export const WRITING_QUIET_MS = 15_000
+
+/** Growth in bytes/s between two samples of a folder's size, or null without an earlier sample to compare. */
+export function bytesPerSecond(prev: { size: number; at: number } | undefined, size: number, at: number): number | null {
+  if (!prev || at - prev.at < 1000) return null
+  return Math.max(0, ((size - prev.size) * 1000) / (at - prev.at))
+}
+
+/** Where a rip that has not settled yet stands: still growing, or counting down to review. */
+export function settleStatus(quietMs: number, settleMs: number, rate: number | null) {
+  const writing = (rate !== null && rate > 0) || quietMs < WRITING_QUIET_MS
+  return { writing, remainingMs: Math.max(0, settleMs - quietMs), fraction: settleMs > 0 ? Math.min(1, quietMs / settleMs) : 1 }
+}
+
+/** Seconds left at a steady rate, or null when the rate is unknown or zero. */
+export function etaSeconds(remainingBytes: number, rate: number | null) {
+  return rate && rate > 0 ? Math.max(0, remainingBytes) / rate : null
+}
+
+export const formatRate = (bytesPerSec: number) => `${formatSize(bytesPerSec)}/s`
 
 export function formatSize(bytes: number) {
   const units = ['B', 'KB', 'MB', 'GB', 'TB']

@@ -1,5 +1,7 @@
-import { useEffect } from 'react'
+import { useEffect, useMemo } from 'react'
 import { Link, createFileRoute, useRouter } from '@tanstack/react-router'
+import { WriteMeter } from '~/components/WriteMeter'
+import { useElapsed, useGrowthRates } from '~/lib/hooks'
 import { formatSize } from '~/lib/media'
 import { getQueue } from '~/server/fns'
 import { ExternalLink } from './__root'
@@ -10,6 +12,7 @@ export const Route = createFileRoute('/')({
 })
 
 const KIND_LABEL = { movies: 'Movie', tv: 'TV', unidentified: 'Unidentified' } as const
+const STAGE_LABEL: Record<string, string> = { raw: 'Ripping (MakeMKV)', transcode: 'Transcoding (HandBrake)' }
 
 function Queue() {
   const q = Route.useLoaderData()
@@ -22,7 +25,17 @@ function Queue() {
 
   const readyVideos = q.videos.filter((v) => v.settled)
   const readyAlbums = q.albums.filter((a) => a.settled)
-  const writing = q.videos.filter((v) => !v.settled).length + q.albums.filter((a) => !a.settled).length
+  const arriving = [
+    ...q.videos.filter((v) => !v.settled).map((v) => ({ key: `v:${v.id}`, title: v.name, badge: KIND_LABEL[v.kind], warn: v.kind === 'unidentified', activity: v })),
+    ...q.albums.filter((a) => !a.settled).map((a) => ({ key: `a:${a.id}`, title: a.rel, badge: 'Music', warn: false, activity: a })),
+  ]
+  const work = q.armWork.map((w) => ({ key: `w:${w.stage}/${w.name}`, activity: w }))
+
+  // Sizes from consecutive polls give the write speed; the countdown ticks every second in between
+  const receivedAt = useMemo(() => Date.now(), [q])
+  const elapsed = useElapsed(receivedAt)
+  const sizes = useMemo(() => Object.fromEntries([...arriving, ...work].map((x) => [x.key, x.activity.size])), [q])
+  const rates = useGrowthRates(sizes, receivedAt)
 
   return (
     <>
@@ -57,12 +70,40 @@ function Queue() {
             )}
           </div>
         ))}
+        {work.map((w) => (
+          <div key={w.key} className="card">
+            <span className="title">{w.activity.name}</span>
+            <span className="row">
+              <span className="badge">{STAGE_LABEL[w.activity.stage] ?? w.activity.stage}</span>
+            </span>
+            <WriteMeter activity={w.activity} rate={rates[w.key] ?? null} quietMs={w.activity.quietMs + elapsed} />
+          </div>
+        ))}
       </div>
 
-      <h2>
-        Waiting for review {writing > 0 && <span className="badge">{writing} still being written</span>}
-      </h2>
-      {readyVideos.length + readyAlbums.length === 0 && <p className="muted">Nothing to review.</p>}
+      <h2>Waiting for review</h2>
+      {readyVideos.length + readyAlbums.length + arriving.length === 0 && <p className="muted">Nothing to review.</p>}
+
+      {arriving.length > 0 && (
+        <>
+          <h3>Still being written</h3>
+          <p className="muted" style={{ marginTop: 0 }}>
+            On the ripper's disk, not the NAS yet. Each rip is ready for review once nothing in it has changed for {Math.round(q.settleMs / 60_000)} minutes, and it
+            stays here until you save or reject it.
+          </p>
+          <div className="grid">
+            {arriving.map((a) => (
+              <div key={a.key} className="card">
+                <span className="title">{a.title}</span>
+                <span className="row">
+                  <span className={`badge ${a.warn ? 'warn' : ''}`}>{a.badge}</span>
+                </span>
+                <WriteMeter activity={a.activity} rate={rates[a.key] ?? null} quietMs={a.activity.quietMs + elapsed} settleMs={q.settleMs} />
+              </div>
+            ))}
+          </div>
+        </>
+      )}
 
       {readyVideos.length > 0 && <h3>Movies and TV</h3>}
       <div className="grid">

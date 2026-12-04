@@ -15,7 +15,7 @@ import { recentSaves, recordSave, savesForLabel } from './history'
 import { moveFile, mountProblems, nextEpisode, renameInLibrary, scanMovies, scanShows } from './library'
 import { getRelease, searchReleases } from './musicbrainz'
 import { probe } from './probe'
-import { armBusyOnDisk, listAlbumRips, listVideoRips, readAlbum, videoFiles, type RipKind } from './staging'
+import { armBusyOnDisk, armWork, listAlbumRips, listVideoRips, readAlbum, settleMs, videoFiles, type RipKind } from './staging'
 import { addTask, listTasks, lockedPaths } from './tasks'
 import { searchTmdb, tmdbSeason } from './tmdb'
 import { assertInside, dirSize, exists, fromId, removeEmptyDirs } from './util'
@@ -56,7 +56,7 @@ async function duplicateHints(title: string, year: string, label: string, videoT
 
 export const getQueue = createServerFn({ method: 'GET' }).middleware([authed]).handler(async () => {
   const locked = lockedPaths()
-  const [albums, videos, arm, busy] = await Promise.all([listAlbumRips(), listVideoRips(), armJobs(), armBusyOnDisk()])
+  const [albums, videos, arm, busy, work] = await Promise.all([listAlbumRips(), listVideoRips(), armJobs(), armBusyOnDisk(), armWork()])
   const armActive = await Promise.all(
     arm.jobs.map(async (j) => ({ ...j, duplicates: j.discType === 'music' ? [] : await duplicateHints(j.title, j.year, j.label, j.videoType) })),
   )
@@ -69,6 +69,8 @@ export const getQueue = createServerFn({ method: 'GET' }).middleware([authed]).h
     videos: videos.filter((v) => !locked.has(v.folder)),
     arm: { jobs: armActive, error: arm.error },
     armBusy: busy,
+    armWork: work,
+    settleMs: settleMs(),
     tasks: listTasks(),
     rejectedCount,
   }
@@ -189,14 +191,15 @@ export const saveVideo = createServerFn({ method: 'POST' }).middleware([authed])
     if (p.problems.length) throw new Error(p.problems.join(' '))
     if (p.conflicts.length) throw new Error(`Already on the NAS: ${p.conflicts.join(', ')}`)
     const sizes = await Promise.all(p.plan.moves.map(async (m) => (await fs.stat(path.join(p.folder, m.rel))).size))
-    const total = sizes.reduce((a, b) => a + b, 0) || 1
+    const total = sizes.reduce((a, b) => a + b, 0)
     const task = addTask(`Save ${p.plan.folder}`, [p.folder], async (update) => {
       let done = 0
       for (const [i, m] of p.plan.moves.entries()) {
-        update({ message: `Copying ${m.dest}` })
-        await moveFile(path.join(p.folder, m.rel), path.join(p.root, m.dest), (pct) =>
-          update({ progress: Math.round(((done + (sizes[i] * pct) / 100) / total) * 100) }),
-        )
+        update({ message: `Copying ${m.dest}`, transfer: { done, total, rate: null } })
+        await moveFile(path.join(p.folder, m.rel), path.join(p.root, m.dest), (r) => {
+          const copied = done + Math.min(r.bytes, sizes[i])
+          update({ progress: Math.round((copied / (total || 1)) * 100), transfer: { done: copied, total, rate: r.rate } })
+        })
         done += sizes[i]
       }
       await removeEmptyDirs(p.folder)

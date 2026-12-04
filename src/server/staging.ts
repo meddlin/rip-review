@@ -4,22 +4,29 @@ import path from 'node:path'
 import { AUDIO_EXT, VIDEO_EXT } from '../lib/media'
 import { config } from './config'
 import { probe } from './probe'
-import { dirSize, naturalCompare, toId, walkFiles } from './util'
+import { naturalCompare, toId, walkFiles } from './util'
 
 export type RipKind = 'movies' | 'tv' | 'unidentified'
 
-export type VideoRip = {
+/** What is on disk in a folder that may still be growing. */
+export type Activity = {
+  size: number // bytes in all its files
+  fileCount: number
+  latest: { rel: string; size: number } | null // the file changed most recently
+  quietMs: number // how long since anything in it changed
+}
+
+export type VideoRip = Activity & {
   id: string // base64url of "<kind>/<folder>" under the completed folder
   kind: RipKind
   folder: string
   name: string
   settled: boolean
-  size: number
   videoCount: number
   modified: number
 }
 
-export type AlbumRip = {
+export type AlbumRip = Activity & {
   id: string // base64url of the album folder relative to music staging
   rel: string
   dir: string
@@ -28,22 +35,39 @@ export type AlbumRip = {
   modified: number
 }
 
-async function newestMtime(dir: string) {
-  let newest = 0
+/** A folder ARM is still working in (raw = MakeMKV's output, transcode = HandBrake's). */
+export type ArmWork = Activity & { stage: string; name: string }
+
+/** One pass over a folder: its files, total size, newest change and the file that changed last. */
+async function scanFolder(dir: string) {
+  let modified = 0
   try {
-    newest = (await fs.stat(dir)).mtimeMs
+    modified = (await fs.stat(dir)).mtimeMs
   } catch {}
-  for (const f of await walkFiles(dir)) {
+  const files = await walkFiles(dir)
+  let size = 0
+  let latest: { rel: string; size: number; mtime: number } | null = null
+  for (const f of files) {
     try {
-      newest = Math.max(newest, (await fs.stat(f)).mtimeMs)
+      const st = await fs.stat(f)
+      size += st.size
+      modified = Math.max(modified, st.mtimeMs)
+      if (!latest || st.mtimeMs >= latest.mtime) latest = { rel: path.relative(dir, f).split(path.sep).join('/'), size: st.size, mtime: st.mtimeMs }
     } catch {
-      newest = Date.now() // file vanished mid-scan: something is still writing
+      modified = Date.now() // file vanished mid-scan: something is still writing
     }
   }
-  return newest
+  const activity: Activity = {
+    size,
+    fileCount: files.length,
+    latest: latest && { rel: latest.rel, size: latest.size },
+    quietMs: Math.max(0, Date.now() - modified),
+  }
+  return { files, modified, activity }
 }
 
-const isSettled = (mtime: number) => Date.now() - mtime > config.settleMinutes * 60_000
+export const settleMs = () => config.settleMinutes * 60_000
+const isSettled = (mtime: number) => Date.now() - mtime > settleMs()
 
 export async function listVideoRips(): Promise<VideoRip[]> {
   const out: VideoRip[] = []
@@ -57,15 +81,14 @@ export async function listVideoRips(): Promise<VideoRip[]> {
     }
     for (const e of entries.filter((x) => x.isDirectory() && !x.name.startsWith('.')).sort((a, b) => naturalCompare(a.name, b.name))) {
       const folder = path.join(base, e.name)
-      const files = await walkFiles(folder)
-      const modified = await newestMtime(folder)
+      const { files, modified, activity } = await scanFolder(folder)
       out.push({
+        ...activity,
         id: toId(`${kind}/${e.name}`),
         kind,
         folder,
         name: e.name,
         settled: isSettled(modified),
-        size: await dirSize(folder),
         videoCount: files.filter((f) => VIDEO_EXT.has(path.extname(f).toLowerCase())).length,
         modified,
       })
@@ -91,8 +114,8 @@ export async function listAlbumRips(): Promise<AlbumRip[]> {
     const tracks = entries.filter((e) => e.isFile() && AUDIO_EXT.has(path.extname(e.name).toLowerCase()))
     if (tracks.length && dir !== config.musicStaging) {
       const rel = path.relative(config.musicStaging, dir).split(path.sep).join('/')
-      const modified = await newestMtime(dir)
-      out.push({ id: toId(rel), rel, dir, settled: isSettled(modified), trackCount: tracks.length, modified })
+      const { modified, activity } = await scanFolder(dir)
+      out.push({ ...activity, id: toId(rel), rel, dir, settled: isSettled(modified), trackCount: tracks.length, modified })
     }
     for (const e of entries) {
       if (e.isDirectory() && !e.name.startsWith('.') && !e.name.startsWith('abcde.')) await walk(path.join(dir, e.name))
@@ -129,4 +152,30 @@ export async function readAlbum(dir: string) {
 export async function armBusyOnDisk() {
   for (const d of config.busyDirs) if ((await walkFiles(d)).length) return true
   return false
+}
+
+/** What ARM is writing in its work folders right now: one entry per folder (or loose file) in each. */
+export async function armWork(): Promise<ArmWork[]> {
+  const out: ArmWork[] = []
+  for (const d of config.busyDirs) {
+    let entries: import('node:fs').Dirent[] = []
+    try {
+      entries = await fs.readdir(d, { withFileTypes: true })
+    } catch {
+      continue
+    }
+    for (const e of entries.filter((x) => !x.name.startsWith('.')).sort((a, b) => naturalCompare(a.name, b.name))) {
+      const p = path.join(d, e.name)
+      if (e.isDirectory()) {
+        const { activity } = await scanFolder(p)
+        if (activity.fileCount) out.push({ ...activity, stage: path.basename(d), name: e.name })
+      } else if (e.isFile()) {
+        try {
+          const st = await fs.stat(p)
+          out.push({ stage: path.basename(d), name: e.name, size: st.size, fileCount: 1, latest: { rel: e.name, size: st.size }, quietMs: Math.max(0, Date.now() - st.mtimeMs) })
+        } catch {}
+      }
+    }
+  }
+  return out
 }

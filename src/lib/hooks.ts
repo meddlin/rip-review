@@ -1,4 +1,5 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
+import { bytesPerSecond } from './media'
 
 export function useDebounced<T>(value: T, ms = 400): T {
   const [v, setV] = useState(value)
@@ -28,3 +29,28 @@ export function useAsync<T>(fn: () => Promise<T>, key: string) {
 }
 
 export const errorText = (e: unknown) => String((e as any)?.message ?? e)
+
+/** Milliseconds since `since`, updated every second (for countdowns between polls). */
+export function useElapsed(since: number) {
+  const [now, setNow] = useState(since)
+  useEffect(() => {
+    setNow(Date.now())
+    const t = setInterval(() => setNow(Date.now()), 1000)
+    return () => clearInterval(t)
+  }, [since])
+  return Math.max(0, now - since)
+}
+
+/** Growth in bytes/s of each keyed size since the previous call (null for a key seen for the first time). */
+export function useGrowthRates(sizes: Record<string, number>, at: number) {
+  const prev = useRef(new Map<string, { size: number; at: number }>())
+  const rates = useMemo(() => {
+    const out: Record<string, number | null> = {}
+    for (const [k, size] of Object.entries(sizes)) out[k] = bytesPerSecond(prev.current.get(k), size, at)
+    return out
+  }, [sizes, at])
+  useEffect(() => {
+    prev.current = new Map(Object.entries(sizes).map(([k, size]) => [k, { size, at }]))
+  }, [sizes, at])
+  return rates
+}
