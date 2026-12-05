@@ -12,10 +12,11 @@ import { isAuthed, login, logout, requireAuth } from './auth'
 import * as beets from './beets'
 import { config, publicConfig } from './config'
 import { recentSaves, recordSave, savesForLabel } from './history'
-import { moveFile, mountProblems, nextEpisode, renameInLibrary, scanMovies, scanShows } from './library'
+import { inPlaceConflicts, moveFile, mountProblems, nextEpisode, renameInLibrary, reorganizeInPlace, scanMovies, scanShows } from './library'
 import { getRelease, searchReleases } from './musicbrainz'
 import { probe } from './probe'
-import { deleteWorkItem, listAlbumRips, listVideoRips, listWorkItems, readAlbum, settleMs, videoFiles, type RipKind } from './staging'
+import { libraryMovieId, videoSource } from './sources'
+import { deleteWorkItem, listAlbumRips, listVideoRips, listWorkItems, readAlbum, settleMs, videoFiles } from './staging'
 import { addTask, listTasks, lockedPaths } from './tasks'
 import { searchTmdb, tmdbSeason } from './tmdb'
 import { assertInside, dirSize, exists, fromId, removeEmptyDirs } from './util'
@@ -85,18 +86,22 @@ export const getTasks = createServerFn({ method: 'GET' }).middleware([authed]).h
 
 // ------------------------------------------------------------- video rip --
 
+/** A rip in staging (not a library folder): for rejecting. */
 function videoRipPath(id: string) {
-  const folder = fromId(config.completed, id)
-  const kind = path.relative(config.completed, folder).split(path.sep)[0] as RipKind
-  if (!['movies', 'tv', 'unidentified'].includes(kind)) throw new Error('Unknown rip')
-  return { folder, kind }
+  const src = videoSource(id)
+  if (src.origin !== 'staging') throw new Error('Unknown rip')
+  return src
 }
+
+/** Movies on the NAS, minus the library folder being reviewed again (it isn't a duplicate of itself). */
+const otherMovies = async (exclude: string | null | undefined) => (await scanMovies()).filter((m) => m.name !== exclude)
 
 export const getVideoRip = createServerFn({ method: 'GET' }).middleware([authed])
   .validator((d: { id: string }) => d)
   .handler(async ({ data }) => {
-    const { folder, kind } = videoRipPath(data.id)
-    if (!(await exists(folder))) throw new Error('This rip is no longer in staging.')
+    const src = videoSource(data.id)
+    const { folder, kind } = src
+    if (!(await exists(folder))) throw new Error(src.origin === 'library' ? 'This folder is no longer in the library.' : 'This rip is no longer in staging.')
     const rels = await videoFiles(folder)
     const files = await Promise.all(
       rels.map(async (rel) => {
@@ -105,11 +110,12 @@ export const getVideoRip = createServerFn({ method: 'GET' }).middleware([authed]
         return { rel, size: st.size, modified: Math.round(st.mtimeMs), length: (await probe(p)).duration }
       }),
     )
-    const armJob = armJobForFolder(folder)
+    const armJob = src.origin === 'staging' ? armJobForFolder(folder) : null
     const parsed = kind === 'unidentified' ? { title: '', year: '', tmdbId: null } : parseFolderName(path.basename(folder))
     const type: 'movie' | 'tv' = kind === 'tv' || armJob?.videoType === 'series' ? 'tv' : 'movie'
     return {
       id: data.id,
+      origin: src.origin,
       kind,
       name: path.basename(folder),
       label: armJob?.label ?? '',
@@ -124,10 +130,10 @@ export const getVideoRip = createServerFn({ method: 'GET' }).middleware([authed]
 
 /** Duplicates and existing-show info for the title currently typed in the review form. */
 export const checkVideoTarget = createServerFn({ method: 'GET' }).middleware([authed])
-  .validator((d: { type: 'movie' | 'tv'; title: string; year: string; tmdbId: string | null; label: string; season: number }) => d)
+  .validator((d: { type: 'movie' | 'tv'; title: string; year: string; tmdbId: string | null; label: string; season: number; exclude?: string | null }) => d)
   .handler(async ({ data }) => {
     if (data.type === 'movie') {
-      const dups = findDuplicates(await scanMovies(), data)
+      const dups = findDuplicates(await otherMovies(data.exclude), data)
       return {
         duplicates: dups.map((d) => ({ name: d.name, files: d.files })),
         history: savesForLabel(data.label),
@@ -167,18 +173,20 @@ export const tmdbEpisodes = createServerFn({ method: 'GET' }).middleware([authed
 type SaveVideoData = Omit<VideoSaveInput, 'existingShowFolder' | 'existingMovieFolder'> & { id: string; label: string }
 
 async function prepareVideoSave(data: SaveVideoData) {
-  const { folder, kind } = videoRipPath(data.id)
+  const src = videoSource(data.id)
+  const { folder, kind } = src
   const actual = new Set(await videoFiles(folder))
   for (const f of data.files) if (!actual.has(f.rel)) throw new Error(`Unknown file ${f.rel}`)
   let existingShowFolder: string | null = null
   let existingMovieFolder: string | null = null
   if (data.type === 'tv') existingShowFolder = findDuplicates(await scanShows(), { title: data.title, year: data.tmdbId ? data.year : '', tmdbId: data.tmdbId })[0]?.name ?? null
-  else if (data.versionLabel?.trim()) existingMovieFolder = findDuplicates(await scanMovies(), data)[0]?.name ?? null
+  else if (data.versionLabel?.trim()) existingMovieFolder = findDuplicates(await otherMovies(src.origin === 'library' ? src.name : null), data)[0]?.name ?? null
   const plan = planVideoSave({ ...data, existingShowFolder, existingMovieFolder })
   const root = data.type === 'movie' ? config.moviesDir : config.tvDir
   const conflicts: string[] = []
-  for (const m of plan.moves) if (await exists(path.join(root, m.dest))) conflicts.push(m.dest)
-  return { folder, kind, plan, root, conflicts, problems: await mountProblems([root]) }
+  if (src.origin === 'library') conflicts.push(...(await inPlaceConflicts({ src: folder, root, plan })))
+  else for (const m of plan.moves) if (await exists(path.join(root, m.dest))) conflicts.push(m.dest)
+  return { src, folder, kind, plan, root, conflicts, problems: await mountProblems(src.origin === 'library' ? [...new Set([root, config.moviesDir])] : [root]) }
 }
 
 export const previewVideoSave = createServerFn({ method: 'POST' }).middleware([authed])
@@ -195,6 +203,7 @@ export const saveVideo = createServerFn({ method: 'POST' }).middleware([authed])
     if (p.plan.errors.length) throw new Error(p.plan.errors.join(' '))
     if (p.problems.length) throw new Error(p.problems.join(' '))
     if (p.conflicts.length) throw new Error(`Already on the NAS: ${p.conflicts.join(', ')}`)
+    if (p.src.origin === 'library') return { taskId: reorganizeLibraryMovie(p.src.name, p, data).id }
     const sizes = await Promise.all(p.plan.moves.map(async (m) => (await fs.stat(path.join(p.folder, m.rel))).size))
     const total = sizes.reduce((a, b) => a + b, 0)
     const task = addTask(`Save ${p.plan.folder}`, [p.folder], async (update) => {
@@ -216,6 +225,33 @@ export const saveVideo = createServerFn({ method: 'POST' }).middleware([authed])
     })
     return { taskId: task.id }
   })
+
+/** Sort out a movie folder already in the library: rename its files in place, move unwanted titles to Rejected. */
+function reorganizeLibraryMovie(name: string, p: Awaited<ReturnType<typeof prepareVideoSave>>, data: SaveVideoData) {
+  return addTask(`Sort out ${name}`, [p.folder], async (update) => {
+    if (p.plan.reject.length) {
+      // Same as a rip's leftovers: Restore sends them to the review queue
+      const stamp = new Date().toISOString().replace(/[-:]/g, '').slice(0, 15)
+      const dest = path.join(config.rejected, `library-${name}-${stamp}`)
+      await fs.mkdir(dest, { recursive: true })
+      await fs.writeFile(path.join(dest, ORIGIN), path.join(config.completed, 'movies', name))
+      try {
+        for (const [i, rel] of p.plan.reject.entries()) {
+          update({ message: `Moving ${rel} to Rejected`, progress: Math.round((i / p.plan.reject.length) * 90) })
+          await moveFile(path.join(p.folder, rel), path.join(dest, rel), () => {})
+        }
+      } catch (e) {
+        // nothing moved yet: don't leave an empty entry on the Rejected page
+        await removeEmptyDirs(dest)
+        if ((await fs.readdir(dest)).every((n) => n === ORIGIN)) await fs.rm(dest, { recursive: true, force: true })
+        throw e
+      }
+    }
+    const { folder } = await reorganizeInPlace({ src: p.folder, root: p.root, plan: p.plan }, (message) => update({ message }))
+    recordSave({ kind: data.type, label: null, title: data.title, year: data.year, tmdb_id: data.tmdbId, mb_albumid: null, nas_path: folder })
+    return `Renamed ${p.plan.moves.length} file(s) in ${folder}${p.plan.reject.length ? `; ${p.plan.reject.length} moved to Rejected` : ''}.`
+  })
+}
 
 // -------------------------------------------------------------- rejected --
 
@@ -337,7 +373,8 @@ export const getLibrary = createServerFn({ method: 'GET' }).middleware([authed])
   .validator((d: { type: 'movies' | 'tv' | 'music'; search: string }) => d)
   .handler(async ({ data }) => {
     const q = data.search.trim().toLowerCase()
-    const movies = data.type === 'movies' ? (await scanMovies()).filter((m) => !q || m.name.toLowerCase().includes(q)) : []
+    const movies =
+      data.type === 'movies' ? (await scanMovies()).filter((m) => !q || m.name.toLowerCase().includes(q)).map((m) => ({ ...m, reviewId: libraryMovieId(m.name) })) : []
     const shows = data.type === 'tv' ? (await scanShows()).filter((s) => !q || s.name.toLowerCase().includes(q)) : []
     const albums = data.type === 'music' ? await beets.libraryAlbums(data.search) : []
     return { type: data.type, movies, shows, albums }

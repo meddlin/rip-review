@@ -2,11 +2,10 @@ import { promises as fs } from 'node:fs'
 import path from 'node:path'
 import { createFileRoute } from '@tanstack/react-router'
 import { isAuthed } from '~/server/auth'
-import { config } from '~/server/config'
 import { thumbnail } from '~/server/probe'
-import { fromId } from '~/server/util'
+import { videoSource } from '~/server/sources'
 
-// GET /api/thumb?id=<rip id>&f=<file inside the rip>&p=<0-1>[&size=large]  ->  JPEG frame (320px wide, or 1280px when large)
+// GET /api/thumb?id=<rip or library folder id>&f=<file inside the rip>&p=<0-1>[&size=large]  ->  JPEG frame (320px wide, or 1280px when large)
 export const Route = createFileRoute('/api/thumb')({
   server: {
     handlers: {
@@ -14,7 +13,7 @@ export const Route = createFileRoute('/api/thumb')({
         if (!isAuthed()) return new Response('Not signed in', { status: 401 })
         const url = new URL(request.url)
         try {
-          const folder = fromId(config.completed, url.searchParams.get('id') ?? '')
+          const { folder } = videoSource(url.searchParams.get('id') ?? '')
           const file = path.resolve(folder, url.searchParams.get('f') ?? '')
           if (!file.startsWith(folder + path.sep)) return new Response('Bad path', { status: 400 })
           const p = Math.min(0.95, Math.max(0.02, Number(url.searchParams.get('p') ?? 0.5)))

@@ -9,7 +9,8 @@ vi.mock('../../src/server/config', () => ({ config }))
 const proc = vi.hoisted(() => ({ run: vi.fn(), runStreaming: vi.fn() }))
 vi.mock('../../src/server/util', async (importOriginal) => ({ ...(await importOriginal<typeof import('../../src/server/util')>()), ...proc }))
 
-import { mountProblems, moveFile, nextEpisode, renameInLibrary, scanMovies, scanShows, type ShowEntry } from '../../src/server/library'
+import { inPlaceConflicts, mountProblems, moveFile, nextEpisode, renameInLibrary, reorganizeInPlace, scanMovies, scanShows, type ShowEntry } from '../../src/server/library'
+import type { VideoPlan } from '../../src/lib/plan'
 
 const tmp = useTempDir()
 
@@ -186,5 +187,84 @@ describe('moveFile', () => {
     vi.spyOn(fs, 'mkdir').mockRejectedValueOnce(staleError('mkdir', path.dirname(dest)))
     await expect(moveFile('/a', dest, () => {})).rejects.toThrow(`sudo umount -f -l ${config.tvDir} && sudo mount ${config.tvDir}`)
     expect(proc.runStreaming).not.toHaveBeenCalled()
+  })
+})
+
+describe('reorganizeInPlace', () => {
+  const plan = (folder: string, moves: [string, string][], reject: string[] = []): VideoPlan => ({ folder, moves: moves.map(([rel, dest]) => ({ rel, dest })), reject, errors: [] })
+  const tree = async (dir: string): Promise<string[]> => {
+    const out: string[] = []
+    for (const e of await fs.readdir(dir, { withFileTypes: true })) {
+      if (e.isDirectory()) out.push(...(await tree(path.join(dir, e.name))).map((f) => `${e.name}/${f}`))
+      else out.push(e.name)
+    }
+    return out.sort()
+  }
+
+  it('renames the folder and sorts its files, keeping artwork', async () => {
+    await makeFiles(config.moviesDir, { 'Blues/Blues_t00.mkv': 'main', 'Blues/Blues_t01.mkv': 'trailer', 'Blues/poster.jpg': '' })
+    const src = path.join(config.moviesDir, 'Blues')
+    const p = plan('The Blues Brothers (1980)', [
+      ['Blues_t00.mkv', 'The Blues Brothers (1980)/The Blues Brothers (1980).mkv'],
+      ['Blues_t01.mkv', 'The Blues Brothers (1980)/trailers/Trailer.mkv'],
+    ])
+    expect(await inPlaceConflicts({ src, root: config.moviesDir, plan: p })).toEqual([])
+    const r = await reorganizeInPlace({ src, root: config.moviesDir, plan: p })
+    expect(r.folder).toBe(path.join(config.moviesDir, 'The Blues Brothers (1980)'))
+    expect(await tree(config.moviesDir)).toEqual([
+      'The Blues Brothers (1980)/The Blues Brothers (1980).mkv',
+      'The Blues Brothers (1980)/poster.jpg',
+      'The Blues Brothers (1980)/trailers/Trailer.mkv',
+    ])
+    expect(await fs.readFile(path.join(r.folder, 'The Blues Brothers (1980).mkv'), 'utf8')).toBe('main')
+  })
+
+  it('works inside the same folder, swapping names through temporary ones', async () => {
+    await makeFiles(config.moviesDir, { 'Heat (1995)/Heat (1995).mkv': 'was extra', 'Heat (1995)/extras/real.mkv': 'main' })
+    const src = path.join(config.moviesDir, 'Heat (1995)')
+    const p = plan('Heat (1995)', [
+      ['extras/real.mkv', 'Heat (1995)/Heat (1995).mkv'],
+      ['Heat (1995).mkv', 'Heat (1995)/extras/real.mkv'],
+    ])
+    expect(await inPlaceConflicts({ src, root: config.moviesDir, plan: p })).toEqual([])
+    await reorganizeInPlace({ src, root: config.moviesDir, plan: p })
+    expect(await fs.readFile(path.join(src, 'Heat (1995).mkv'), 'utf8')).toBe('main')
+    expect(await fs.readFile(path.join(src, 'extras/real.mkv'), 'utf8')).toBe('was extra')
+    expect(await tree(src)).toEqual(['Heat (1995).mkv', 'extras/real.mkv'])
+  })
+
+  it('moves into an existing folder without overwriting, then removes the empty old one', async () => {
+    await makeFiles(config.moviesDir, ['Heat (1995)/Heat (1995).mkv', 'HEAT/title_t00.mkv', 'HEAT/title_t01.mkv'])
+    const src = path.join(config.moviesDir, 'HEAT')
+    const clash = plan('Heat (1995)', [['title_t00.mkv', 'Heat (1995)/Heat (1995).mkv']])
+    expect(await inPlaceConflicts({ src, root: config.moviesDir, plan: clash })).toEqual(['Heat (1995)/Heat (1995).mkv'])
+    await expect(reorganizeInPlace({ src, root: config.moviesDir, plan: clash })).rejects.toThrow('Already on the NAS: Heat (1995)/Heat (1995).mkv')
+    expect(await tree(src)).toEqual(['title_t00.mkv', 'title_t01.mkv'])
+
+    const ok = plan('Heat (1995)', [
+      ['title_t00.mkv', 'Heat (1995)/Heat (1995) - 4K.mkv'],
+      ['title_t01.mkv', 'Heat (1995)/extras/4K - title_t01.mkv'],
+    ])
+    await reorganizeInPlace({ src, root: config.moviesDir, plan: ok })
+    expect(await tree(config.moviesDir)).toEqual(['Heat (1995)/Heat (1995) - 4K.mkv', 'Heat (1995)/Heat (1995).mkv', 'Heat (1995)/extras/4K - title_t01.mkv'])
+  })
+
+  it('names the share when it has gone stale', async () => {
+    await makeFiles(config.moviesDir, ['A/a.mkv'])
+    const rename = vi.spyOn(fs, 'rename').mockRejectedValueOnce(Object.assign(new Error('Unknown system error -116'), { errno: -116 }))
+    try {
+      await expect(reorganizeInPlace({ src: path.join(config.moviesDir, 'A'), root: config.moviesDir, plan: plan('A (2000)', [['a.mkv', 'A (2000)/A (2000).mkv']]) })).rejects.toThrow(
+        `The NAS share ${config.moviesDir} has gone stale`,
+      )
+    } finally {
+      rename.mockRestore()
+    }
+  })
+
+  it('refuses destinations outside the library', async () => {
+    await makeFiles(config.moviesDir, ['A/a.mkv'])
+    const p = plan('../escape', [['a.mkv', '../escape/a.mkv']])
+    await expect(reorganizeInPlace({ src: path.join(config.moviesDir, 'A'), root: config.moviesDir, plan: p })).rejects.toThrow(/outside/)
+    expect(await tree(config.moviesDir)).toEqual(['A/a.mkv'])
   })
 })
