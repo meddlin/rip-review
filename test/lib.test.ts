@@ -12,6 +12,9 @@ import {
   parseMbid,
   parseRsyncProgress,
   pad,
+  bytesPerSecond,
+  etaSeconds,
+  settleStatus,
   trackFit,
 } from '../src/lib/media'
 import { planVideoSave, type VideoSaveInput } from '../src/lib/plan'
@@ -74,7 +77,7 @@ describe('findDuplicates', () => {
 
 describe('misc parsing', () => {
   it('reads rsync progress', () => {
-    expect(parseRsyncProgress('    243,394  84%  200.87MB/s    0:00:00 (xfr#1, to-chk=2/4)')).toBe(84)
+    expect(parseRsyncProgress('    243,394  84%  200.87MB/s    0:00:00 (xfr#1, to-chk=2/4)')).toEqual({ bytes: 243394, pct: 84, rate: 200.87 * 1024 ** 2 })
     expect(parseRsyncProgress('sending incremental file list')).toBeNull()
   })
   it('extracts MusicBrainz ids', () => {
@@ -273,9 +276,10 @@ describe('findDuplicates: edge cases', () => {
 
 describe('misc parsing: edge cases', () => {
   it('reads rsync progress with unit suffixes and caps it at 100', () => {
-    expect(parseRsyncProgress('      1.23G 100%   95.12MB/s    0:00:12')).toBe(100)
-    expect(parseRsyncProgress('          0   0%    0.00kB/s    0:00:00')).toBe(0)
-    expect(parseRsyncProgress('      1,000 120%')).toBe(100)
+    expect(parseRsyncProgress('      1.23G 100%   95.12MB/s    0:00:12')).toEqual({ bytes: Math.round(1.23 * 1024 ** 3), pct: 100, rate: 95.12 * 1024 ** 2 })
+    expect(parseRsyncProgress('          0   0%    0.00kB/s    0:00:00')).toEqual({ bytes: 0, pct: 0, rate: 0 })
+    expect(parseRsyncProgress(' 12,884,901,888  41%    1.05GB/s    0:00:17')).toMatchObject({ bytes: 12884901888, rate: 1.05 * 1024 ** 3 })
+    expect(parseRsyncProgress('      1,000 120%')).toEqual({ bytes: 1000, pct: 100, rate: null })
   })
   it('lower-cases MusicBrainz ids and ignores surrounding space', () => {
     expect(parseMbid('  14DA9257-D8AA-374B-9D9A-59435947AFB5  ')).toBe('14da9257-d8aa-374b-9d9a-59435947afb5')
@@ -373,5 +377,26 @@ describe('planVideoSave: validation', () => {
   it('files a "main" title on a TV disc as an extra', () => {
     const p = planVideoSave(tv({ files: [{ rel: 'title_t00.mkv', role: 'episode', order: 0 }, { rel: 'title_t05.mkv', role: 'main' }] }))
     expect(p.moves[1].dest).toBe('Show/extras/S01 (E01-E01) title_t05.mkv')
+  })
+})
+
+describe('write progress', () => {
+  it('measures growth between two samples of a folder', () => {
+    expect(bytesPerSecond(undefined, 500, 10_000)).toBeNull()
+    expect(bytesPerSecond({ size: 0, at: 0 }, 50_000_000, 5000)).toBe(10_000_000)
+    expect(bytesPerSecond({ size: 900, at: 0 }, 100, 5000)).toBe(0) // shrank: a file moved out
+    expect(bytesPerSecond({ size: 0, at: 4900 }, 100, 5000)).toBeNull() // too close together to trust
+  })
+  it('counts down to review once a rip stops changing', () => {
+    const settle = 10 * 60_000
+    expect(settleStatus(3000, settle, null)).toMatchObject({ writing: true })
+    expect(settleStatus(60_000, settle, 20_000_000)).toMatchObject({ writing: true })
+    expect(settleStatus(3 * 60_000, settle, 0)).toEqual({ writing: false, remainingMs: 7 * 60_000, fraction: 0.3 })
+    expect(settleStatus(12 * 60_000, settle, 0)).toEqual({ writing: false, remainingMs: 0, fraction: 1 })
+  })
+  it('estimates time left at the current speed', () => {
+    expect(etaSeconds(1000, 100)).toBe(10)
+    expect(etaSeconds(1000, 0)).toBeNull()
+    expect(etaSeconds(1000, null)).toBeNull()
   })
 })

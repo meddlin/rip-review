@@ -16,7 +16,7 @@ import { inPlaceConflicts, moveFile, mountProblems, nextEpisode, renameInLibrary
 import { getRelease, searchReleases } from './musicbrainz'
 import { probe } from './probe'
 import { libraryMovieId, videoSource } from './sources'
-import { deleteWorkItem, listAlbumRips, listVideoRips, listWorkItems, readAlbum, videoFiles } from './staging'
+import { deleteWorkItem, listAlbumRips, listVideoRips, listWorkItems, readAlbum, settleMs, videoFiles } from './staging'
 import { addTask, listTasks, lockedPaths } from './tasks'
 import { searchTmdb, tmdbSeason } from './tmdb'
 import { assertInside, dirSize, exists, fromId, removeEmptyDirs } from './util'
@@ -71,6 +71,7 @@ export const getQueue = createServerFn({ method: 'GET' }).middleware([authed]).h
     arm: { jobs: armActive, error: arm.error },
     armBusy: work.length > 0,
     work: work.map(({ path: _, ...w }) => w),
+    settleMs: settleMs(),
     tasks: listTasks(),
     rejectedCount,
   }
@@ -204,14 +205,15 @@ export const saveVideo = createServerFn({ method: 'POST' }).middleware([authed])
     if (p.conflicts.length) throw new Error(`Already on the NAS: ${p.conflicts.join(', ')}`)
     if (p.src.origin === 'library') return { taskId: reorganizeLibraryMovie(p.src.name, p, data).id }
     const sizes = await Promise.all(p.plan.moves.map(async (m) => (await fs.stat(path.join(p.folder, m.rel))).size))
-    const total = sizes.reduce((a, b) => a + b, 0) || 1
+    const total = sizes.reduce((a, b) => a + b, 0)
     const task = addTask(`Save ${p.plan.folder}`, [p.folder], async (update) => {
       let done = 0
       for (const [i, m] of p.plan.moves.entries()) {
-        update({ message: `Copying ${m.dest}` })
-        await moveFile(path.join(p.folder, m.rel), path.join(p.root, m.dest), (pct) =>
-          update({ progress: Math.round(((done + (sizes[i] * pct) / 100) / total) * 100) }),
-        )
+        update({ message: `Copying ${m.dest}`, transfer: { done, total, rate: null } })
+        await moveFile(path.join(p.folder, m.rel), path.join(p.root, m.dest), (r) => {
+          const copied = done + Math.min(r.bytes, sizes[i])
+          update({ progress: Math.round((copied / (total || 1)) * 100), transfer: { done: copied, total, rate: r.rate } })
+        })
         done += sizes[i]
       }
       await removeEmptyDirs(p.folder)

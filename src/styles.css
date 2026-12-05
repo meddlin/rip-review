@@ -100,5 +100,14 @@ dialog.frame-viewer .spacer { flex: 1; }
 .task.failed { border-color: var(--bad-text); }
 .bar { height: 6px; background: var(--border); border-radius: 3px; overflow: hidden; margin-top: 0.3rem; }
 .bar > div { height: 100%; background: var(--accent); transition: width 0.4s; }
+.bar.indeterminate > div { width: 35%; transition: none; animation: bar-slide 1.4s ease-in-out infinite; }
+@keyframes bar-slide { from { transform: translateX(-100%); } to { transform: translateX(290%); } }
+@media (prefers-reduced-motion: reduce) { .bar.indeterminate > div { width: 100%; animation: none; opacity: 0.45; } }
+.meter { display: flex; flex-direction: column; gap: 0.3rem; }
+.meter .bar { margin-top: 0; }
+td .meter { min-width: 220px; max-width: 360px; }
+.meter-line { display: flex; justify-content: space-between; gap: 0.75rem; font-size: 0.85rem; min-width: 0; }
+.meter-line .file { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.meter-line .num { font-variant-numeric: tabular-nums; white-space: nowrap; }
 .error { color: var(--bad-text); white-space: pre-wrap; }
 dialog { border: 1px solid var(--border); border-radius: var(--radius); background: var(--panel); color: var(--text); }

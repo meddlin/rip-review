@@ -39,7 +39,18 @@ describe('listVideoRips', () => {
       ['tv', 'Avatar Disc 2', 'tv/Avatar Disc 2', false],
       ['unidentified', 'DISC_1', 'unidentified/DISC_1', false],
     ])
-    expect(rips[0]).toMatchObject({ folder: path.join(config.completed, 'movies/Heat (1995)'), size: 125, videoCount: 2 })
+    expect(rips[0]).toMatchObject({ folder: path.join(config.completed, 'movies/Heat (1995)'), size: 125, fileCount: 3, videoCount: 2 })
+  })
+  it('reports the file written last and how long the rip has been quiet', async () => {
+    await makeFiles(config.completed, { 'movies/Polar Express/title_t00.mkv': 'x'.repeat(40), 'movies/Polar Express/title_t01.mkv': 'x'.repeat(7) })
+    const folder = path.join(config.completed, 'movies/Polar Express')
+    await backdate(folder, 4)
+    const when = new Date(Date.now() - 3 * 60_000)
+    await fs.utimes(path.join(folder, 'title_t01.mkv'), when, when)
+    const [rip] = await listVideoRips()
+    expect(rip).toMatchObject({ settled: false, size: 47, fileCount: 2, latest: { rel: 'title_t01.mkv', size: 7 } })
+    expect(rip.quietMs).toBeGreaterThanOrEqual(3 * 60_000 - 1000)
+    expect(rip.quietMs).toBeLessThan(3 * 60_000 + 5000)
   })
   it('returns nothing when staging is empty', async () => {
     expect(await listVideoRips()).toEqual([])
@@ -72,6 +83,7 @@ describe('listAlbumRips', () => {
       ['Pink Floyd/The Wall', 'Pink Floyd/The Wall', 2, false],
     ])
     expect(albums[1].dir).toBe(path.join(config.musicStaging, 'Pink Floyd/The Wall'))
+    expect(albums[1]).toMatchObject({ fileCount: 3, size: 0 })
   })
   it('returns nothing when music staging is missing', async () => {
     expect(await listAlbumRips()).toEqual([])
@@ -180,5 +192,19 @@ describe('deleteWorkItem', () => {
     const id = (p: string) => Buffer.from(p, 'utf8').toString('base64url')
     await expect(deleteWorkItem(id(path.join(config.busyDirs[0], 'empty')))).rejects.toThrow(/no longer/)
     await expect(deleteWorkItem(id(path.join(config.busyDirs[0], 'gone')))).rejects.toThrow(/no longer/)
+  })
+})
+
+describe('listWorkItems: write activity', () => {
+  it('reports what ARM is writing: file count, the newest file and how long since anything changed', async () => {
+    await makeFiles(config.busyDirs[0], { 'Polar Express/title_t00.mkv': 'x'.repeat(30), 'Polar Express/title_t01.mkv': 'x'.repeat(5) })
+    await backdate(path.join(config.busyDirs[0], 'Polar Express/title_t00.mkv'), 2)
+    await makeFiles(config.busyDirs[1], { 'loose.mkv': 'x'.repeat(9) })
+    const items = await listWorkItems()
+    expect(items.map((w) => [w.area, w.name, w.size, w.fileCount, w.latest?.rel, w.settled])).toEqual([
+      ['raw', 'Polar Express', 35, 2, 'title_t01.mkv', false],
+      ['transcode', 'loose.mkv', 9, 1, 'loose.mkv', false],
+    ])
+    expect(items[0].quietMs).toBeLessThan(60_000)
   })
 })

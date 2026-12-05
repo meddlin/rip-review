@@ -1,6 +1,7 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { Link, createFileRoute, useRouter } from '@tanstack/react-router'
-import { errorText } from '~/lib/hooks'
+import { WriteMeter } from '~/components/WriteMeter'
+import { errorText, useElapsed, useGrowthRates } from '~/lib/hooks'
 import { formatSize } from '~/lib/media'
 import { deleteArmLeftover, getQueue } from '~/server/fns'
 import { ExternalLink } from './__root'
@@ -23,7 +24,17 @@ function Queue() {
 
   const readyVideos = q.videos.filter((v) => v.settled)
   const readyAlbums = q.albums.filter((a) => a.settled)
-  const writing = q.videos.filter((v) => !v.settled).length + q.albums.filter((a) => !a.settled).length
+  const arriving = [
+    ...q.videos.filter((v) => !v.settled).map((v) => ({ key: `v:${v.id}`, title: v.name, badge: KIND_LABEL[v.kind], warn: v.kind === 'unidentified', activity: v })),
+    ...q.albums.filter((a) => !a.settled).map((a) => ({ key: `a:${a.id}`, title: a.rel, badge: 'Music', warn: false, activity: a })),
+  ]
+  const work = q.work.map((w) => ({ key: workKey(w.id), activity: w }))
+
+  // Sizes from consecutive polls give the write speed; the countdown ticks every second in between
+  const receivedAt = useMemo(() => Date.now(), [q])
+  const elapsed = useElapsed(receivedAt)
+  const sizes = useMemo(() => Object.fromEntries([...arriving, ...work].map((x) => [x.key, x.activity.size])), [q])
+  const rates = useGrowthRates(sizes, receivedAt)
 
   return (
     <>
@@ -65,12 +76,31 @@ function Queue() {
         ))}
       </div>
 
-      {q.work.length > 0 && <ArmLeftovers items={q.work} armActive={q.arm.jobs.length > 0} />}
+      {q.work.length > 0 && <ArmLeftovers items={q.work} armActive={q.arm.jobs.length > 0} rates={rates} elapsed={elapsed} />}
 
-      <h2>
-        Waiting for review {writing > 0 && <span className="badge">{writing} still being written</span>}
-      </h2>
-      {readyVideos.length + readyAlbums.length === 0 && <p className="muted">Nothing to review.</p>}
+      <h2>Waiting for review</h2>
+      {readyVideos.length + readyAlbums.length + arriving.length === 0 && <p className="muted">Nothing to review.</p>}
+
+      {arriving.length > 0 && (
+        <>
+          <h3>Still being written</h3>
+          <p className="muted" style={{ marginTop: 0 }}>
+            On the ripper's disk, not the NAS yet. Each rip is ready for review once nothing in it has changed for {Math.round(q.settleMs / 60_000)} minutes, and it
+            stays here until you save or reject it.
+          </p>
+          <div className="grid">
+            {arriving.map((a) => (
+              <div key={a.key} className="card">
+                <span className="title">{a.title}</span>
+                <span className="row">
+                  <span className={`badge ${a.warn ? 'warn' : ''}`}>{a.badge}</span>
+                </span>
+                <WriteMeter activity={a.activity} rate={rates[a.key] ?? null} quietMs={a.activity.quietMs + elapsed} settleMs={q.settleMs} />
+              </div>
+            ))}
+          </div>
+        </>
+      )}
 
       {readyVideos.length > 0 && <h3>Movies and TV</h3>}
       <div className="grid">
@@ -108,6 +138,8 @@ function Queue() {
 
 type WorkItem = ReturnType<typeof Route.useLoaderData>['work'][number]
 
+const workKey = (id: string) => `w:${id}`
+
 function age(ms: number) {
   const min = Math.max(0, Math.round((Date.now() - ms) / 60_000))
   if (min < 60) return `${min} min`
@@ -116,7 +148,7 @@ function age(ms: number) {
 }
 
 /** What's in ARM's raw/transcode folders. A rip abandoned partway leaves its files here. */
-function ArmLeftovers({ items, armActive }: { items: WorkItem[]; armActive: boolean }) {
+function ArmLeftovers({ items, armActive, rates, elapsed }: { items: WorkItem[]; armActive: boolean; rates: Record<string, number | null>; elapsed: number }) {
   const router = useRouter()
   const [confirming, setConfirming] = useState<string | null>(null)
   const [deleting, setDeleting] = useState<string | null>(null)
@@ -151,7 +183,15 @@ function ArmLeftovers({ items, armActive }: { items: WorkItem[]; armActive: bool
                 {i.area}/{i.name}
               </td>
               <td className="num">{formatSize(i.size)}</td>
-              <td className="num">{i.settled ? <span className="muted">unchanged for {age(i.modified)}</span> : <span className="badge warn">being written</span>}</td>
+              {i.settled ? (
+                <td className="num">
+                  <span className="muted">unchanged for {age(i.modified)}</span>
+                </td>
+              ) : (
+                <td>
+                  <WriteMeter activity={i} rate={rates[workKey(i.id)] ?? null} quietMs={i.quietMs + elapsed} showTotal={false} />
+                </td>
+              )}
               <td>
                 {confirming === i.id ? (
                   <div className="row">
