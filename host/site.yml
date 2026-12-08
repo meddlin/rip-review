@@ -22,12 +22,17 @@
         quiet: true
       vars:
         share_keys: [music_flac, music_mp3, movies, tv]
+        nas_dir: "{{ nas_root | regex_replace('/+$', '') }}"
+        outside_root: "{{ nas_paths.values() | reject('match', (nas_dir | regex_escape) ~ '/[^/]') | list }}"
         settings_problems: >-
           {{
             (['nas_shares needs all four shares: ' ~ share_keys | join(', ')]
                if share_keys | difference(nas_shares.keys()) else [])
             + (['nas_shares still has the example NAS address (nas.example)']
                if nas_shares.values() | select('search', 'nas.example') | list else [])
+            + (["nas_root can't be / (rip-review mounts that whole folder)"] if not nas_dir else
+               ['every folder in nas_paths must be inside nas_root (' ~ nas_dir ~ '): ' ~ outside_root | join(', ')]
+               if outside_root else [])
             + (['nas_protocol must be nfs or cifs'] if nas_protocol not in ['nfs', 'cifs'] else [])
             + (['nas_username and nas_password are needed for SMB (nas_protocol: cifs)']
                if nas_protocol == 'cifs' and not (nas_username and nas_password) else [])

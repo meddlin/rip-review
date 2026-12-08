@@ -175,6 +175,17 @@ export function suggestFromDisc(files: RipFile[], disc: DdbDisc, kind: 'movie' |
     }
   }
 
+  // A file the disc has no title for, as long as the main feature, is another copy of it:
+  // ARM renames its main feature and can also rip the same title into extras as title_tNN.
+  // The numbered copy takes the disc's title, so without this both would stay "main".
+  const paired = new Set(pairs.map((p) => p.file))
+  const mainLengths = suggestions.filter((s) => s.role === 'main').map((s) => files.find((f) => f.rel === s.rel)?.length ?? null)
+  for (const [i, f] of files.entries()) {
+    if (paired.has(i) || f.length === null) continue
+    if (!mainLengths.some((l) => l !== null && Math.abs(l - (f.length as number)) <= TOLERANCE)) continue
+    suggestions.push({ rel: f.rel, role: 'ignore', note: 'Same length as the main feature: another copy of the main feature, so it is set aside.' })
+  }
+
   // The same episode twice (e.g. "With Intro" and "No Intro"): keep the longer version.
   const byEpisode = new Map<string, Suggestion[]>()
   for (const s of suggestions) {

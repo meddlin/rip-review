@@ -9,8 +9,8 @@
 # - A share that is slow or unreachable is left alone: the NFS "hard" option makes it carry on
 #   by itself once the NAS answers again.
 #
-# Containers see the fresh mount without a restart, because rip-review mounts the shares with
-# rslave propagation. Its output goes to the journal: journalctl -u nas-watchdog
+# rip-review sees the fresh mount without a restart: its container mounts the folder that holds
+# the shares ({{ nas_root }}) with rslave propagation, so mounts on the VM under it reach it. Its output goes to the journal: journalctl -u nas-watchdog
 # To unmount a share on purpose, stop this first: sudo systemctl stop nas-watchdog.timer
 set -u
 export LC_ALL=C   # so the error text below is in English
