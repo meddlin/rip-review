@@ -17,7 +17,7 @@ The image is `ghcr.io/meddlin/rip-review` (public). It contains the app, beets, 
 `deploy/` doesn't set up the host (`host/setup.sh` does). Before you start rip-review, the host must have:
 
 1. **An `arm` user and group with UID and GID 1001** that own `/home/arm`. The container runs as 1001:1001, so everything it writes (staging, NAS files, the beets library) belongs to `arm`. `/home/arm` is mounted into the container at the same path.
-2. **The NAS shares mounted** at the paths set in `.env`. Defaults:
+2. **The NAS shares mounted** at the paths set in `.env`, all inside one folder (`NAS_ROOT`, default `/mnt/nas`). The container mounts that folder rather than each share, so a share the host mounts again replaces the old mount in the container too. Defaults:
 
    | Setting | Default | Holds |
    |---|---|---|
@@ -26,7 +26,7 @@ The image is `ghcr.io/meddlin/rip-review` (public). It contains the app, beets, 
    | `MOVIES_DIR` | `/mnt/nas/movies` | Movies, Jellyfin/Plex layout |
    | `TV_DIR` | `/mnt/nas/tv` | TV, `Show (Year)/Season 01/Show - S01E01.mkv` |
 
-   UID 1001 must be able to write to each share. rip-review refuses to save anything unless the destination is a mounted network share (NFS or SMB), so an unmounted share never fills the host's disk. Mount them with `nofail` in `/etc/fstab` so the host still boots when the NAS is down; the container sees a share that's mounted after it starts. If a share changes on the NAS (it's recreated, restored from a snapshot or re-exported), the host's mount goes stale ("Stale file handle") and stays broken until it's unmounted and mounted again; `setup.sh` installs a watchdog that does this (see the `nas` part below). Mount SMB shares with `noserverino`: some NASes (Unraid user shares among them) change a folder's inode number, and without that option Linux then reports the folder as stale even though nothing changed on the NAS.
+   UID 1001 must be able to write to each share. rip-review refuses to save anything unless the destination is a mounted network share (NFS or SMB), so an unmounted share never fills the host's disk. Mount them with `nofail` in `/etc/fstab` so the host still boots when the NAS is down; the container sees a share that's mounted after it starts. If a share changes on the NAS (it's recreated, restored from a snapshot or re-exported), the host's mount goes stale ("Stale file handle") and stays broken until it's unmounted and mounted again; `setup.sh` installs a watchdog that does this (see the `nas` part below), and rip-review picks up the new mount without a restart. Mount SMB shares with `noserverino`: some NASes (Unraid user shares among them) change a folder's inode number, and without that option Linux then reports the folder as stale even though nothing changed on the NAS.
 3. **Docker Engine and the compose plugin** (from Docker's apt repository; ARM doesn't work with the snap version).
 4. **ARM**, configured to stage rips on the host instead of writing straight to the NAS:
 

@@ -25,7 +25,10 @@ arm_gid: 1001
 arm_home: /home/arm
 
 # --- NAS mounts ---
-# Where each share is mounted on the VM. rip-review uses the same paths.
+# Where each share is mounted on the VM. rip-review uses the same paths. rip-review's container
+# mounts nas_root, so every path must be inside it: then a share mounted again on the VM
+# (nas-watchdog does this when one goes stale) reaches the app without a restart.
+nas_root: /mnt/nas
 nas_paths:
   music_flac: /mnt/nas/music-flac
   music_mp3: /mnt/nas/music

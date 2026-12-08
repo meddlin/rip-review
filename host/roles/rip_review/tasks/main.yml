@@ -63,6 +63,7 @@
     - { key: TZ, value: "{{ timezone }}" }
     - { key: ARM_URL, value: "http://host.docker.internal:{{ arm_web_port }}" }
     - { key: ARM_PUBLIC_PORT, value: "{{ arm_web_port }}" }
+    - { key: NAS_ROOT, value: "{{ nas_root }}" }
     - { key: MUSIC_FLAC_DIR, value: "{{ nas_paths.music_flac }}" }
     - { key: MUSIC_MP3_DIR, value: "{{ nas_paths.music_mp3 }}" }
     - { key: MOVIES_DIR, value: "{{ nas_paths.movies }}" }
