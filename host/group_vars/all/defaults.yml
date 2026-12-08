@@ -25,7 +25,10 @@ arm_gid: 1001
 arm_home: /home/arm
 
 # --- NAS mounts ---
-# Where each share is mounted on the VM. rip-review uses the same paths.
+# Where each share is mounted on the VM. rip-review uses the same paths. rip-review's container
+# mounts nas_root, so every path must be inside it: then a share mounted again on the VM
+# (nas-watchdog does this when one goes stale) reaches the app without a restart.
+nas_root: /mnt/nas
 nas_paths:
   music_flac: /mnt/nas/music-flac
   music_mp3: /mnt/nas/music
@@ -37,7 +40,9 @@ nas_mounts:
   - { src: "{{ nas_shares.movies }}", path: "{{ nas_paths.movies }}" }
   - { src: "{{ nas_shares.tv }}", path: "{{ nas_paths.tv }}" }
 nas_nfs_options: "rw,hard,noatime,_netdev,nofail"
-nas_cifs_options: "rw,vers=3.1.1,uid={{ arm_uid }},gid={{ arm_gid }},file_mode=0664,dir_mode=0775,credentials=/etc/nas-credentials,_netdev,nofail"
+# noserverino: don't use the NAS's inode numbers. Some NASes (Unraid user shares among them)
+# don't keep them stable, and Linux then reports a folder as "Stale file handle".
+nas_cifs_options: "rw,vers=3.1.1,uid={{ arm_uid }},gid={{ arm_gid }},file_mode=0664,dir_mode=0775,noserverino,credentials=/etc/nas-credentials,_netdev,nofail"
 
 # --- ARM ---
 arm_image: automaticrippingmachine/automatic-ripping-machine:latest

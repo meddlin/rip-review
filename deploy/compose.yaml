@@ -23,22 +23,13 @@ services:
       - type: bind
         source: /home/arm
         target: /home/arm
-      # NAS shares. rslave: the app sees a share even if it's mounted after the app starts.
+      # The folder that holds the NAS shares, not each share: with rslave, the app then sees a
+      # share mounted after it starts, and a share mounted again on the host (for example after
+      # it went stale) replaces the old one in here too. A bind of the share's own folder would
+      # keep the old, stale mount until the container restarts.
       - type: bind
-        source: ${MUSIC_FLAC_DIR:-/mnt/nas/music-flac}
-        target: ${MUSIC_FLAC_DIR:-/mnt/nas/music-flac}
-        bind: { propagation: rslave }
-      - type: bind
-        source: ${MUSIC_MP3_DIR:-/mnt/nas/music}
-        target: ${MUSIC_MP3_DIR:-/mnt/nas/music}
-        bind: { propagation: rslave }
-      - type: bind
-        source: ${MOVIES_DIR:-/mnt/nas/movies}
-        target: ${MOVIES_DIR:-/mnt/nas/movies}
-        bind: { propagation: rslave }
-      - type: bind
-        source: ${TV_DIR:-/mnt/nas/tv}
-        target: ${TV_DIR:-/mnt/nas/tv}
+        source: ${NAS_ROOT:-/mnt/nas}
+        target: ${NAS_ROOT:-/mnt/nas}
         bind: { propagation: rslave }
 
   picard:

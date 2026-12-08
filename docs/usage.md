@@ -18,7 +18,7 @@ Screenshots of every page: [`screenshots/`](screenshots/). Setup: [deploy.md](de
   - which title is the main feature,
   - each bonus feature's **name** and Jellyfin folder (`featurettes/`, `deleted scenes/`, `trailers/`, `interviews/`…),
   - for TV, each title's **season, episode number and name**, even when the disc's order isn't episode order,
-  - which titles are "Play All" or a second version of an episode (for example "No Intro"), which are set aside,
+  - which titles are "Play All", a second version of an episode (for example "No Intro"), or a second copy of the main feature (ARM's renamed main feature when the same title was also ripped into `extras/`), which are set aside,
   - the TMDb id.
 
   Each title shows what TheDiscDB said about it. A menu lists other close matches (another edition or disc) with **Apply** and **Clear**. Titles TheDiscDB doesn't name (often logos or menus) keep ARM's file name; type a name if you want one. If your edition isn't catalogued, everything works as before, and you can add the disc at thediscdb.com.
@@ -145,7 +145,7 @@ sudo docker exec -it rip-review review-rips sync
 |---|---|
 | rip-review isn't reachable on port 8090 | `sudo docker compose ps` and `sudo docker compose logs rip-review` in the deploy folder |
 | "is not a mounted NAS share" | The NAS was down when the host booted. On the host, run `sudo mount -a`. rip-review sees the share without a restart |
-| "The NAS share … has gone stale", or "Stale file handle" | The share changed on the NAS (recreated, restored from a snapshot, re-exported), so the host has to mount it again. A VM set up with `setup.sh` does this within a minute (`journalctl -u nas-watchdog` shows it). Otherwise run `sudo umount -f -l /mnt/nas/movies && sudo mount /mnt/nas/movies` on the host, with the share's path. rip-review sees the fresh mount without a restart. A save that failed this way copied nothing: the rip is still in staging, and at most an empty folder was left on the NAS |
+| "The NAS share … has gone stale", or "Stale file handle" | The share changed on the NAS (recreated, restored from a snapshot, re-exported), so the host has to mount it again. A VM set up with `setup.sh` does this within a minute (`journalctl -u nas-watchdog` shows it). Otherwise run `sudo umount -f -l /mnt/nas/movies && sudo mount /mnt/nas/movies` on the host, with the share's path. rip-review sees the fresh mount without a restart (if your `.env` has no `NAS_ROOT`, it predates that: re-run `setup.sh`, or add `NAS_ROOT` and use the current `compose.yaml`). A save that failed this way copied nothing: the rip is still in staging, and at most an empty folder was left on the NAS. If it keeps happening with an SMB share (`findmnt /mnt/nas/movies` shows `cifs`), and the options include `serverino`, the NAS doesn't keep inode numbers stable (Unraid user shares do this). Add `noserverino` to the share's options in `/etc/fstab` (`setup.sh` does this), then unmount and mount it as above |
 | Nothing appears in the queue | Rips appear 10 minutes after ARM stops writing them. Check ARM stages them in `/home/arm/media/completed` and `/home/arm/music` (see [deploy.md](deploy.md#what-the-host-needs)) |
 | Saving fails with "permission denied" | UID 1001 can't write to that NAS share, or something under `/home/arm` isn't owned by `arm` |
 | An abandoned rip left files on the VM | Delete them on the Queue page under **In ARM's working folders** |
