@@ -188,6 +188,35 @@ describe('suggestFromDisc', () => {
     expect(by['extras/title_t04.mkv']).toBeUndefined()
   })
 
+  it('sets aside a second copy of the main feature that the disc has no title for', () => {
+    // ARM renamed its main feature, and also ripped the same title as title_t08 into extras.
+    // The numbered copy takes the disc's MainMovie title, leaving the renamed one unmatched.
+    const d = disc([
+      title(7, '15:00', { title: 'Making It', type: 'Featurette' }),
+      title(8, '2:10:40', { title: 'The Movie', type: 'MainMovie' }),
+    ])
+    const files: RipFile[] = [
+      { rel: 'The Movie (2022).mkv', length: 7841 },
+      { rel: 'extras/The Movie_t07.mkv', length: 900 },
+      { rel: 'extras/The Movie_t08.mkv', length: 7840.4 },
+    ]
+    const by = Object.fromEntries(suggestFromDisc(files, d, 'movie').suggestions.map((x) => [x.rel, x]))
+    expect(by['extras/The Movie_t08.mkv']).toMatchObject({ role: 'main', name: 'The Movie' })
+    expect(by['The Movie (2022).mkv']).toMatchObject({ role: 'ignore' })
+    expect(by['The Movie (2022).mkv'].note).toMatch(/another copy of the main feature/i)
+  })
+
+  it('leaves alone an unmatched title that is not the main feature’s length', () => {
+    const d = disc([title(0, '2:10:40', { title: 'The Movie', type: 'MainMovie' })])
+    const files: RipFile[] = [
+      { rel: 'extras/title_t00.mkv', length: 7840 },
+      { rel: 'extras/title_t01.mkv', length: 7700 },
+    ]
+    const by = Object.fromEntries(suggestFromDisc(files, d, 'movie').suggestions.map((x) => [x.rel, x]))
+    expect(by['extras/title_t00.mkv'].role).toBe('main')
+    expect(by['extras/title_t01.mkv']).toBeUndefined()
+  })
+
   it('sets aside "Play All" titles and picks the most common season', () => {
     const ep = (n: number | null, season: string, name = `Episode ${n}`) => ({ title: name, type: 'Episode', season, episode: n })
     const d = disc([
