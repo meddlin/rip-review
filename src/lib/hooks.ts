@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
+import { useRouter } from '@tanstack/react-router'
 import { bytesPerSecond } from './media'
 
 export function useDebounced<T>(value: T, ms = 400): T {
@@ -29,6 +30,28 @@ export function useAsync<T>(fn: () => Promise<T>, key: string) {
 }
 
 export const errorText = (e: unknown) => String((e as any)?.message ?? e)
+
+/** Run a server call, then reload the page's data. Keeps the error to show, and whether a call is running. */
+export function useAction() {
+  const router = useRouter()
+  const [error, setError] = useState('')
+  const [busy, setBusy] = useState(false)
+  const act = async (f: () => Promise<unknown>) => {
+    setBusy(true)
+    setError('')
+    try {
+      await f()
+      await router.invalidate()
+      return true
+    } catch (e) {
+      setError(errorText(e))
+      return false
+    } finally {
+      setBusy(false)
+    }
+  }
+  return { act, error, busy, setError }
+}
 
 /** Milliseconds since `since`, updated every second (for countdowns between polls). */
 export function useElapsed(since: number) {

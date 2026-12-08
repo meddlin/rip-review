@@ -55,7 +55,7 @@ main { padding: 1.25rem; max-width: 1200px; margin: 0 auto; }
 .two-col { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 1rem; }
 @media (max-width: 800px) { .two-col { grid-template-columns: 1fr; } }
 
-.banner { border-radius: var(--radius); padding: 0.6rem 0.8rem; margin-bottom: 0.75rem; }
+.banner { border-radius: var(--radius); padding: 0.6rem 0.8rem; margin-bottom: 0.75rem; overflow-wrap: anywhere; }
 .banner.warn { background: var(--warn-bg); color: var(--warn-text); }
 .banner.bad { background: var(--bad-bg); color: var(--bad-text); }
 .banner ul { margin: 0.3rem 0 0; padding-left: 1.2rem; }
@@ -68,7 +68,7 @@ button.primary, .button.primary { background: var(--accent); border-color: var(-
 button.danger { color: var(--bad-text); border-color: currentColor; }
 button:disabled { opacity: 0.5; cursor: not-allowed; }
 button.small, .button.small { padding: 0.15rem 0.45rem; font-size: 0.85rem; }
-input, select { font: inherit; padding: 0.35rem 0.5rem; border-radius: 6px; border: 1px solid var(--border); background: var(--bg); color: var(--text); }
+input, select, textarea { font: inherit; padding: 0.35rem 0.5rem; border-radius: 6px; border: 1px solid var(--border); background: var(--bg); color: var(--text); }
 input[type='checkbox'] { width: auto; }
 label { display: flex; flex-direction: column; gap: 0.2rem; font-size: 0.9rem; color: var(--muted); }
 label.inline { flex-direction: row; align-items: center; gap: 0.4rem; color: var(--text); }
@@ -110,4 +110,16 @@ td .meter { min-width: 220px; max-width: 360px; }
 .meter-line .file { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
 .meter-line .num { font-variant-numeric: tabular-nums; white-space: nowrap; }
 .error { color: var(--bad-text); white-space: pre-wrap; }
+.ok { color: var(--ok-text); }
+
+/* Ripping tracker */
+.table-wrap { overflow-x: auto; }
+table.tracker td { vertical-align: top; }
+table.tracker select { max-width: 11rem; }
+button .count { font-variant-numeric: tabular-nums; opacity: 0.75; margin-left: 0.15rem; }
+.issue { display: inline-block; background: var(--warn-bg); color: var(--warn-text); border-radius: 4px; padding: 0.1rem 0.45rem; font-size: 0.9em; }
+.notes { white-space: pre-wrap; margin-top: 0.2rem; }
+table.tracker .in-library { text-align: center; white-space: nowrap; }
+.check { color: var(--ok-text); font-weight: 700; font-size: 1.15em; }
+.check:hover { text-decoration: none; opacity: 0.8; }
 dialog { border: 1px solid var(--border); border-radius: var(--radius); background: var(--panel); color: var(--text); }

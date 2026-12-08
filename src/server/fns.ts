@@ -5,6 +5,7 @@ import { createMiddleware, createServerFn } from '@tanstack/react-start'
 import { AUDIO_EXT, findDuplicates, folderName, guessRoles, parseFolderName, parseMbid, type VideoRole } from '../lib/media'
 import { rankDiscs } from '../lib/discdb'
 import { planVideoSave, type VideoSaveInput } from '../lib/plan'
+import type { TrackerInput } from '../lib/tracker'
 import { armJobs } from './arm'
 import { armJobForFolder } from './armdb'
 import { searchDiscDb } from './discdb'
@@ -12,12 +13,13 @@ import { isAuthed, login, logout, requireAuth } from './auth'
 import * as beets from './beets'
 import { config, publicConfig } from './config'
 import { recentSaves, recordSave, savesForLabel } from './history'
-import { inPlaceConflicts, moveFile, mountProblems, nextEpisode, renameInLibrary, reorganizeInPlace, scanMovies, scanShows } from './library'
+import { inPlaceConflicts, libraryIndex, moveFile, mountProblems, nextEpisode, renameInLibrary, reorganizeInPlace, scanMovies, scanShows } from './library'
 import { getRelease, searchReleases } from './musicbrainz'
 import { probe } from './probe'
 import { libraryMovieId, videoSource } from './sources'
 import { deleteWorkItem, listAlbumRips, listVideoRips, listWorkItems, readAlbum, settleMs, videoFiles } from './staging'
 import { addTask, listTasks, lockedPaths } from './tasks'
+import * as tracker from './tracker'
 import { searchTmdb, tmdbSeason } from './tmdb'
 import { assertInside, dirSize, exists, fromId, removeEmptyDirs } from './util'
 
@@ -485,6 +487,26 @@ export const rebuildAlbumMp3 = createServerFn({ method: 'POST' }).middleware([au
     })
     return { taskId: task.id }
   })
+
+// --------------------------------------------------------------- tracker --
+// The hand-kept list of discs to buy, rip and check again (src/server/tracker.ts checks every input).
+
+export const getTracker = createServerFn({ method: 'GET' }).middleware([authed]).handler(async () => tracker.listTracker())
+
+export const addToTracker = createServerFn({ method: 'POST' }).middleware([authed])
+  .validator((d: { items: TrackerInput[] }) => d)
+  .handler(async ({ data }) => tracker.addTrackerItems(data?.items))
+
+export const updateTrackerItem = createServerFn({ method: 'POST' }).middleware([authed])
+  .validator((d: { id: number; changes: Partial<TrackerInput> }) => d)
+  .handler(async ({ data }) => tracker.updateTrackerItem(data?.id, data?.changes))
+
+/** What's in the movie and TV libraries, for the "In library" column. The page matches its rows against it. */
+export const getTrackerLibrary = createServerFn({ method: 'GET' }).middleware([authed]).handler(async () => libraryIndex())
+
+export const deleteTrackerItem = createServerFn({ method: 'POST' }).middleware([authed])
+  .validator((d: { id: number }) => d)
+  .handler(async ({ data }) => tracker.deleteTrackerItem(data?.id))
 
 export const getRecentSaves = createServerFn({ method: 'GET' }).middleware([authed]).handler(async () => recentSaves(50))
 

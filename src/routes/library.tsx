@@ -1,6 +1,6 @@
 import { useState } from 'react'
-import { Link, createFileRoute, useRouter } from '@tanstack/react-router'
-import { errorText } from '~/lib/hooks'
+import { Link, createFileRoute } from '@tanstack/react-router'
+import { useAction } from '~/lib/hooks'
 import { parseEpisode, parseFolderName } from '~/lib/media'
 import { editAlbum, getLibrary, rebuildAlbumMp3, rematchAlbum, renameMovie, renameShow, renumberSeason } from '~/server/fns'
 
@@ -49,27 +49,6 @@ function Library() {
       {data.movies.length + data.shows.length + data.albums.length === 0 && <p className="muted">Nothing found.</p>}
     </>
   )
-}
-
-function useAction() {
-  const router = useRouter()
-  const [error, setError] = useState('')
-  const [busy, setBusy] = useState(false)
-  const act = async (f: () => Promise<unknown>) => {
-    setBusy(true)
-    setError('')
-    try {
-      await f()
-      await router.invalidate()
-      return true
-    } catch (e) {
-      setError(errorText(e))
-      return false
-    } finally {
-      setBusy(false)
-    }
-  }
-  return { act, error, busy }
 }
 
 function NameForm({ name, onSave, busy }: { name: string; busy: boolean; onSave: (v: { title: string; year: string; tmdbId: string | null; includeTmdbId: boolean }) => void }) {

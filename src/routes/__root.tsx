@@ -29,6 +29,7 @@ function RootLayout() {
         <span className="brand">rip-review</span>
         <Link to="/" activeOptions={{ exact: true }} activeProps={{ className: 'active' }}>Queue</Link>
         <Link to="/library" search={{ tab: 'movies', q: '' }} activeProps={{ className: 'active' }}>Library</Link>
+        <Link to="/tracker" activeProps={{ className: 'active' }}>Tracker</Link>
         <Link to="/rejected" activeProps={{ className: 'active' }}>Rejected</Link>
         <span className="spacer" />
         <ExternalLink port={session.config.armPort} label="ARM" />
