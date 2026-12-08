@@ -9,7 +9,7 @@ vi.mock('../../src/server/config', () => ({ config }))
 const proc = vi.hoisted(() => ({ run: vi.fn(), runStreaming: vi.fn() }))
 vi.mock('../../src/server/util', async (importOriginal) => ({ ...(await importOriginal<typeof import('../../src/server/util')>()), ...proc }))
 
-import { inPlaceConflicts, mountProblems, moveFile, nextEpisode, renameInLibrary, reorganizeInPlace, scanMovies, scanShows, type ShowEntry } from '../../src/server/library'
+import { inPlaceConflicts, libraryIndex, mountProblems, moveFile, nextEpisode, renameInLibrary, reorganizeInPlace, scanMovies, scanShows, type ShowEntry } from '../../src/server/library'
 import type { VideoPlan } from '../../src/lib/plan'
 
 const tmp = useTempDir()
@@ -113,6 +113,54 @@ describe('renameInLibrary', () => {
     await makeFiles(config.moviesDir, ['A/a.mkv'])
     await expect(renameInLibrary(config.moviesDir, path.join(config.moviesDir, 'A'), path.join(tmp.path, 'elsewhere'))).rejects.toThrow(/outside/)
     await expect(renameInLibrary(config.moviesDir, path.join(tmp.path, 'x'), path.join(config.moviesDir, 'x'))).rejects.toThrow(/outside/)
+  })
+})
+
+describe('libraryIndex', () => {
+  it('lists movies with a video file and shows with the seasons that have episodes', async () => {
+    await makeFiles(config.moviesDir, ['Heat (1995) [tmdbid-949]/Heat (1995).mkv', 'Empty Folder (2001)/poster.jpg'])
+    await makeFiles(config.tvDir, [
+      'The Office (2005)/Season 1/The Office - S01E01 - Pilot.mkv',
+      'The Office (2005)/Season 2/notes.txt',
+      'The Office (2005)/Season 3/The Office - S03E01 - Gay Witch Hunt.mkv',
+      'Nothing Yet (2020)/Season 1/readme.txt',
+    ])
+    expect(await libraryIndex()).toEqual({
+      movies: [{ name: 'Heat (1995) [tmdbid-949]', title: 'Heat', year: '1995', tmdbId: '949' }],
+      shows: [{ name: 'The Office (2005)', title: 'The Office', year: '2005', tmdbId: null, seasons: [1, 3] }],
+      problems: [],
+    })
+  })
+
+  it('reports a share it cannot read instead of calling it empty, and still reads the other', async () => {
+    await makeFiles(config.moviesDir, ['Heat (1995)/Heat (1995).mkv'])
+    config.tvDir = path.join(tmp.path, 'not-mounted')
+    const index = await libraryIndex()
+    expect(index.movies).toEqual([{ name: 'Heat (1995)', title: 'Heat', year: '1995', tmdbId: null }])
+    expect(index.shows).toBeNull()
+    expect(index.problems).toEqual([`${config.tvDir} is not reachable (ENOENT).`])
+  })
+
+  it('reports a share that is not a mounted NAS share when one is required', async () => {
+    config.requireNetworkMount = true
+    proc.run.mockResolvedValue({ code: 0, stdout: 'apfs\n', stderr: '' })
+    const index = await libraryIndex()
+    expect(index).toMatchObject({ movies: null, shows: null })
+    expect(index.problems).toHaveLength(2)
+    expect(index.problems[0]).toContain(`${config.moviesDir} is not a mounted NAS share`)
+  })
+
+  it('reports a share that goes stale while being read', async () => {
+    await makeFiles(config.tvDir, ['The Office (2005)/Season 1/The Office - S01E01.mkv'])
+    const readdir = fs.readdir
+    vi.spyOn(fs, 'readdir').mockImplementation(((p: string, ...rest: unknown[]) => {
+      if (String(p).endsWith('Season 1')) return Promise.reject(staleError('scandir', String(p)))
+      return (readdir as (...a: unknown[]) => unknown)(p, ...rest)
+    }) as typeof fs.readdir)
+    const index = await libraryIndex()
+    expect(index.shows).toBeNull()
+    expect(index.problems[0]).toContain(`The NAS share ${config.tvDir} has gone stale`)
+    expect(index.movies).toEqual([])
   })
 })
 

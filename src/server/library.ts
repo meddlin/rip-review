@@ -3,6 +3,7 @@ import { promises as fs } from 'node:fs'
 import path from 'node:path'
 import { parseEpisode, parseFolderName, parseRsyncProgress, VIDEO_EXT, type LibraryEntry, type RsyncProgress } from '../lib/media'
 import type { VideoPlan } from '../lib/plan'
+import type { LibraryIndex } from '../lib/tracker'
 import { config } from './config'
 import { assertInside, exists, naturalCompare, removeEmptyDirs, run, runStreaming } from './util'
 
@@ -46,6 +47,35 @@ export async function scanShows(): Promise<ShowEntry[]> {
     out.push({ name, ...parseFolderName(name), seasons: seasons.sort((a, b) => a.season - b.season) })
   }
   return out
+}
+
+/**
+ * What's in the movie and TV libraries, for the Tracker's "In library" column: movies with at least one video
+ * file, and shows with the seasons that have episodes. A share that can't be read (not mounted, stale) is null
+ * rather than empty, so the page never shows a title as missing just because the NAS is away.
+ */
+export async function libraryIndex(): Promise<LibraryIndex> {
+  // Both shares are read at once; each keeps its own problems so they're always listed movies first, then TV
+  const read = async <T>(root: string, scan: () => Promise<T>): Promise<{ found: T | null; problems: string[] }> => {
+    const problems = await mountProblems([root])
+    if (problems.length) return { found: null, problems }
+    try {
+      return { found: await scan(), problems: [] }
+    } catch (e) {
+      return { found: null, problems: [isStale(e) ? staleMessage(root) : `Couldn't read ${root} (${(e as Error).message}).`] }
+    }
+  }
+  const [m, t] = await Promise.all([read(config.moviesDir, scanMovies), read(config.tvDir, scanShows)])
+  const [movies, shows, problems] = [m.found, t.found, [...m.problems, ...t.problems]]
+  return {
+    movies: movies && movies.filter((m) => m.files.length > 0).map(({ name, title, year, tmdbId }) => ({ name, title, year, tmdbId })),
+    shows:
+      shows &&
+      shows
+        .map(({ name, title, year, tmdbId, seasons }) => ({ name, title, year, tmdbId, seasons: seasons.filter((s) => s.episodes.length > 0).map((s) => s.season) }))
+        .filter((s) => s.seasons.length > 0),
+    problems,
+  }
 }
 
 /** Next free episode number in a show's season, so disc 2 continues where disc 1 stopped. */

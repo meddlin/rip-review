@@ -9,15 +9,17 @@ Web app for reviewing rips from [ARM](https://github.com/automatic-ripping-machi
 
 ## How it's put together
 
-- `src/routes/`: pages (`/` queue, `/video/$id`, `/music/$id`, `/library`, `/rejected`, `/login`) and `/api/thumb` (JPEG frames for thumbnails).
+- `src/routes/`: pages (`/` queue, `/video/$id`, `/music/$id`, `/library`, `/tracker`, `/rejected`, `/login`) and `/api/thumb` (JPEG frames for thumbnails).
 - `src/server/fns.ts`: every server function the pages call. Each one requires a session (`auth.ts`).
-- `src/server/`: staging scan, NAS library and safe file moves (`library.ts`, including sorting out a library movie folder in place), review ids for staging rips and library folders (`sources.ts`), ARM job list and database (`arm.ts`, `armdb.ts`), TMDb, MusicBrainz, TheDiscDB (`discdb.ts`), beets, background task queue, sqlite save history.
+- `src/server/`: staging scan, NAS library and safe file moves (`library.ts`, including sorting out a library movie folder in place), review ids for staging rips and library folders (`sources.ts`), ARM job list and database (`arm.ts`, `armdb.ts`), TMDb, MusicBrainz, TheDiscDB (`discdb.ts`), beets, background task queue, and the sqlite database (`db.ts`) holding the save history and the ripping tracker (`tracker.ts`).
 - `src/lib/discdb.ts`: matches a rip's titles to a TheDiscDB disc (by length, using MakeMKV's title order to tell same-length titles apart) and turns the match into roles, names, Jellyfin extras folders and episode numbers. Tested against real TheDiscDB data in `test/fixtures/`.
 - `bin/review-rips`: the terminal fallback (Python, stdlib only), copied into the image. Same settings as the app.
 - `deploy/`: compose file, settings template and beets config for running it.
 - `host/`: `setup.sh` and the Ansible playbook it runs to prepare a VM (roles `base`, `nas`, `docker`, `arm`, `rip_review`).
-- `src/lib/`: pure naming and planning logic shared by the browser and server (`media.ts`, `plan.ts`). Unit-tested in `test/`.
-- `test/`: unit tests (vitest). `test/server/` covers the server modules against temporary folders and real sqlite, with `fetch`, the `config` module and the external programs (`ffprobe`, `ffmpeg`, `rsync`, `findmnt`, `beet`) mocked, so the tests need none of them installed. The server functions in `fns.ts` and the pages have no unit tests.
+- `src/lib/`: pure naming and planning logic shared by the browser and server (`media.ts`, `plan.ts`), and the tracker's validation, matching, filters and CSV (`tracker.ts`). Unit-tested in `test/`.
+- `test/`: unit tests (vitest). `test/server/` covers the server modules against temporary folders and real sqlite, with `fetch`, the `config` module and the external programs (`ffprobe`, `ffmpeg`, `rsync`, `findmnt`, `beet`) mocked, so the tests need none of them installed.
+- `test/integration/`: integration tests. They start the built app (`.output`) with a temporary state folder and password, and call it over HTTP the way the browser does: server functions through TanStack Start's own client, with the session cookie and same-origin header, so requests go through the real routing, CSRF check, sign-in, serialization and sqlite, and pages are checked as the server renders them. They cover the Tracker page; the other server functions in `fns.ts` and pages have no tests yet.
+- `test/e2e/`: browser tests. Playwright ([`playwright.config.ts`](playwright.config.ts)) starts the built app on a free port with a temporary state folder and a random password, then clicks through the Tracker page in Chromium: signing in, adding titles one at a time and pasted, statuses, filters, editing, removing, CSV export and phone width.
 
 beets does the music filing. The app always passes the release the user picked (`beet import -S <mbid>` with a small config overlay), so beets never prompts.
 
@@ -28,6 +30,9 @@ Screenshots of every page: [`docs/screenshots/`](docs/screenshots/).
 ```bash
 npm install
 npm test            # unit tests (npx vitest to re-run on save)
+npm run test:integration   # builds, then starts the app and tests it over HTTP
+npx playwright install chromium   # once, for the browser tests
+npm run test:e2e    # builds, then clicks through the app in Chromium
 npm run build       # also generates src/routeTree.gen.ts, which the type check needs
 npm run typecheck
 npm start           # http://localhost:3000
@@ -46,15 +51,17 @@ Settings are environment variables, all listed in [`deploy/.env.example`](deploy
 
 ## Release
 
-GitHub Actions ([`.github/workflows/build.yml`](.github/workflows/build.yml)) runs five checks on every push and pull request:
+GitHub Actions ([`.github/workflows/build.yml`](.github/workflows/build.yml)) runs seven checks on every push and pull request:
 
 - `Unit tests`: `npm test`
+- `Integration tests`: `npm run test:integration`
+- `Browser tests`: `npm run test:e2e` (screenshots and traces of failed tests are saved as the `playwright-results` artifact)
 - `Build and type check`: the build (which generates the route tree) and `tsc`
 - `image`: builds the Docker image, checks that beets, ffmpeg, fpcalc, rsync and findmnt run in it, and starts the app to make sure it serves the login page
 - `Actions pinned to commit SHAs`: fails if a workflow uses an action by a tag or branch (see below)
 - `Host setup script and playbook`: `shellcheck` on `host/setup.sh` and `ansible-lint` on the `host/` playbook
 
-Pull requests stop there; nothing is published. When all five pass on a push to `main` or a version tag, the workflow publishes the image to `ghcr.io/meddlin/rip-review`:
+Pull requests stop there; nothing is published. When all seven pass on a push to `main` or a version tag, the workflow publishes the image to `ghcr.io/meddlin/rip-review`:
 
 - every push to `main`: tags `latest` and the commit SHA
 - a version tag (`git tag v0.2.0 && git push --tags`): tags `0.2.0` and the commit SHA

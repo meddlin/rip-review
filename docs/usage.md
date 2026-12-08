@@ -48,6 +48,17 @@ ARM keeps every title of at least its `MINLENGTH` (about 2 minutes is a good val
 - **TV:** rename a show, or change episode numbers and names in a season (swaps are handled safely).
 - **Music:** edit album artist, album, year or genre; re-match an album to a different MusicBrainz release; or rebuild its MP3 copy. The FLACs are re-tagged, folders renamed, and the MP3 copy rebuilt to match.
 
+## Tracker
+
+A list you keep by hand of the discs you're working through: what's left to rip, what's done, what to buy, and rips that need another look. Nothing changes it for you; saving a rip doesn't mark anything.
+
+- Each title is **To rip** (you own it), **Needs attention** (ripped, but something's wrong), **Want to buy** (you don't own it yet) or **Ripped**. The bar at the top shows how many of the discs you own are ripped.
+- **Add to the list:** the title, and if you like the year, a season or edition (`Season 2`, `Extended Edition`; each season of a show gets its own row), the format and a note. **Several at once** takes a pasted list, one title per line: `Heat (1995)`, just the title, or title and year columns copied from a spreadsheet. A title that's already on the list is skipped, not added twice.
+- **Change a title's status** in its row. **Needs attention** asks what's wrong, for example *Bonus features not detected* for a movie whose extras didn't come through (common problems are suggested). Setting it back to **Ripped** once it's fixed clears that.
+- **In library** shows a ✓ when the title is already on the NAS: a movie folder with a video file, matched by title and year, or a show with episodes. A TV row that names seasons (`Season 2`, `S03`, `Seasons 1-3`) needs each of them to have episodes. Click the ✓ to open the title in the library. The library is read once each time you open the page; if a share can't be read (the NAS isn't mounted), its rows show **?** and a note says why, rather than looking unripped.
+- Filter by status or type (the address keeps the filter, so you can bookmark *Needs attention*), search titles and notes, and sort by title or last changed. **Export CSV** downloads the rows shown, for a spreadsheet or a backup.
+- The list is kept in `state.db` in `STATE_DIR`, next to the save history; back up that folder to keep it.
+
 ## Rejected
 
 Rejected rips and leftovers (such as "play all" titles) wait here. **Restore** puts one back in the review queue; **Delete** removes it permanently after you confirm.

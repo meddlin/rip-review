@@ -4,5 +4,8 @@ node_modules/
 .tanstack/
 dist/
 src/routeTree.gen.ts
+# Playwright (npm run test:e2e)
+test-results/
+playwright-report/
 host/inventory.ini
 host/settings.yml
