@@ -23,7 +23,7 @@ function Login() {
         <h1>rip-review</h1>
         <label>
           Password
-          <input type="password" autoFocus value={password} onChange={(e) => setPassword(e.target.value)} />
+          <input type="password" autoComplete="current-password" autoFocus value={password} onChange={(e) => setPassword(e.target.value)} />
         </label>
         {error && <div className="error">{error}</div>}
         <button className="primary" type="submit">

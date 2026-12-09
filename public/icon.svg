@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <!-- rip-review's app icon: a disc with a check mark. Full-bleed square, artwork inside the centre 80% so it
+       survives iOS's rounded corners and Android's maskable crop. PNGs: scripts/icons.mjs -->
+  <rect width="512" height="512" fill="#2f6fde"/>
+  <circle cx="236" cy="246" r="138" fill="#ffffff"/>
+  <circle cx="236" cy="246" r="96" fill="none" stroke="#d6e2f8" stroke-width="10"/>
+  <circle cx="236" cy="246" r="40" fill="#2f6fde"/>
+  <circle cx="236" cy="246" r="14" fill="#ffffff"/>
+  <circle cx="348" cy="352" r="66" fill="#1d7a3d" stroke="#2f6fde" stroke-width="14"/>
+  <path d="M318 352 l20 21 l40 -42" fill="none" stroke="#ffffff" stroke-width="16" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>
