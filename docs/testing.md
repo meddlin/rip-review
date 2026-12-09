@@ -9,7 +9,7 @@
 **Watching a title** (▶ on the review page):
 
 - **Unit tests:** audio track names, reading the length/HDR/tracks from ffprobe, and the ffmpeg command (start point, audio track, tone mapping for HDR) (`test/server/preview.test.ts`); file paths that leave the rip refused (`test/server/sources.test.ts`).
-- **Integration tests** (`test/integration/preview.test.ts`): sign-in required, the audio tracks listed, an H.264/AAC MP4 streamed from a point part-way in, paths outside the rip refused.
+- **Integration tests** (`test/integration/preview.test.ts`, need ffmpeg installed): sign-in required, the audio tracks listed, an H.264/AAC MP4 streamed from a point part-way in, paths outside the rip refused.
 - **Checked by hand in a browser** (Chromium) against the built app, with an HDR10 HEVC title carrying TrueHD 5.1 and an AC3 commentary, and an interlaced MPEG-2 title with DTS: both play; seeking, the jump buttons and Play from here land where asked (checked against the counter in the picture); switching to the commentary keeps the position; one ffmpeg runs per open player and it stops on seeking away and on closing. The same ffmpeg commands ran with the image's ffmpeg (Debian 7.1), which CI now checks has libx264, zscale, tonemap and bwdif.
 - **Not tested:** Safari or a phone; a real 4K disc on the VM (a 1080p HDR test title transcoded at about 5× real time on an Apple Silicon Mac; 4K HEVC decoding is roughly four times the work, so a small VM may stall now and then).
 
