@@ -122,6 +122,9 @@ jobs:
             beet version
             ffprobe -version | head -n1
             ffmpeg -version | head -n1
+            # The in-browser preview (src/server/preview.ts) needs these
+            ffmpeg -hide_banner -encoders | grep -q libx264
+            for f in zscale tonemap bwdif; do ffmpeg -hide_banner -filters | grep -q " $f "; done
             fpcalc -version
             rsync --version | head -n1
             findmnt --version

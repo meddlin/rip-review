@@ -28,3 +28,11 @@ export function videoSource(id: string): VideoSource {
   if (!['movies', 'tv', 'unidentified'].includes(kind)) throw new Error('Unknown rip')
   return { origin: 'staging', folder, kind }
 }
+
+/** A file inside a rip or library folder, by review id and its path in the folder (no ../ escapes). */
+export function videoFile(id: string, rel: string): string {
+  const { folder } = videoSource(id)
+  const file = path.resolve(folder, rel)
+  if (!file.startsWith(folder + path.sep)) throw new Error('Invalid path')
+  return file
+}

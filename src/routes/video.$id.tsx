@@ -4,6 +4,7 @@ import { errorText, useAsync, useDebounced } from '~/lib/hooks'
 import { EXTRA_FOLDERS, formatLength, formatSize, type ExtraFolder, type VideoRole } from '~/lib/media'
 import { isConfident, type DiscMatch } from '~/lib/discdb'
 import type { PlanFile } from '~/lib/plan'
+import { VideoPlayer } from '~/components/VideoPlayer'
 import { checkVideoTarget, discdbLookup, getVideoRip, previewVideoSave, rejectRip, saveVideo, tmdbEpisodes, tmdbSearch } from '~/server/fns'
 
 export const Route = createFileRoute('/video/$id')({
@@ -37,7 +38,7 @@ function thumbUrl(id: string, r: { rel: string; modified: number }, p: number, l
 }
 
 /** A full-size look at one title's preview frames; ← / → step between them, Esc or a click closes. */
-function FrameViewer({ id, row, start, onClose }: { id: string; row: Row; start: number; onClose: () => void }) {
+function FrameViewer({ id, row, start, onClose, onPlay }: { id: string; row: Row; start: number; onClose: () => void; onPlay: (at: number) => void }) {
   const ref = useRef<HTMLDialogElement>(null)
   const [i, setI] = useState(start)
   const step = (d: number) => setI((n) => (n + d + FRAMES.length) % FRAMES.length)
@@ -70,6 +71,7 @@ function FrameViewer({ id, row, start, onClose }: { id: string; row: Row; start:
         </span>
         <button className="small" onClick={() => step(1)} aria-label="Next frame">→</button>
         <span className="spacer" />
+        <button className="small" onClick={() => onPlay((row.length ?? 0) * FRAMES[i])}>▶ Play from here</button>
         <button className="small" onClick={onClose}>Close</button>
       </div>
     </dialog>
@@ -108,6 +110,7 @@ function VideoReview() {
   const [busy, setBusy] = useState('')
   const [error, setError] = useState('')
   const [zoom, setZoom] = useState<{ rel: string; frame: number } | null>(null)
+  const [watch, setWatch] = useState<{ rel: string; start: number } | null>(null)
 
   const changeType = (t: 'movie' | 'tv') => {
     setType(t)
@@ -485,6 +488,9 @@ function VideoReview() {
                           <img loading="lazy" alt={`${r.rel}, frame ${i + 1}`} src={thumbUrl(rip.id, r, p)} />
                         </button>
                       ))}
+                      <button type="button" className="play" title="Watch this title" aria-label={`Watch ${r.rel}`} onClick={() => setWatch({ rel: r.rel, start: 0 })}>
+                        ▶
+                      </button>
                     </div>
                   </td>
                   <td>
@@ -597,7 +603,19 @@ function VideoReview() {
         </div>
       </section>
       {zoom && rows.some((r) => r.rel === zoom.rel) && (
-        <FrameViewer id={rip.id} row={rows.find((r) => r.rel === zoom.rel)!} start={zoom.frame} onClose={() => setZoom(null)} />
+        <FrameViewer
+          id={rip.id}
+          row={rows.find((r) => r.rel === zoom.rel)!}
+          start={zoom.frame}
+          onClose={() => setZoom(null)}
+          onPlay={(at) => {
+            setZoom(null)
+            setWatch({ rel: zoom.rel, start: at })
+          }}
+        />
+      )}
+      {watch && rows.some((r) => r.rel === watch.rel) && (
+        <VideoPlayer id={rip.id} row={rows.find((r) => r.rel === watch.rel)!} start={watch.start} onClose={() => setWatch(null)} />
       )}
     </>
   )
