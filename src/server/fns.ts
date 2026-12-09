@@ -5,6 +5,7 @@ import { createMiddleware, createServerFn } from '@tanstack/react-start'
 import { AUDIO_EXT, findDuplicates, folderName, guessRoles, parseFolderName, parseMbid, type VideoRole } from '../lib/media'
 import { rankDiscs } from '../lib/discdb'
 import { planVideoSave, type VideoSaveInput } from '../lib/plan'
+import type { ScanStatus } from '../lib/barcode'
 import type { TrackerInput } from '../lib/tracker'
 import { armJobs } from './arm'
 import { armJobForFolder } from './armdb'
@@ -507,6 +508,11 @@ export const getTrackerLibrary = createServerFn({ method: 'GET' }).middleware([a
 export const deleteTrackerItem = createServerFn({ method: 'POST' }).middleware([authed])
   .validator((d: { id: number }) => d)
   .handler(async ({ data }) => tracker.deleteTrackerItem(data?.id))
+
+/** A barcode scanned on the Tracker page: look the disc up in TheDiscDB and add what it finds. */
+export const scanBarcode = createServerFn({ method: 'POST' }).middleware([authed])
+  .validator((d: { code: string; status: ScanStatus }) => d)
+  .handler(async ({ data }) => tracker.addByBarcode(data?.code, data?.status))
 
 export const getRecentSaves = createServerFn({ method: 'GET' }).middleware([authed]).handler(async () => recentSaves(50))
 

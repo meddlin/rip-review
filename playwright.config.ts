@@ -21,6 +21,7 @@ const freePort = () =>
 // The runner loads this file, then each worker loads it again. Workers inherit the runner's environment,
 // so these are chosen once and everyone agrees on the address, folder and password.
 process.env.E2E_PORT ||= String(await freePort())
+process.env.E2E_DISCDB_PORT ||= String(await freePort())
 process.env.E2E_ROOT ||= mkdtempSync(path.join(os.tmpdir(), 'rip-review-e2e-'))
 process.env.E2E_PASSWORD ||= `e2e-${randomUUID()}`
 const baseURL = `http://127.0.0.1:${process.env.E2E_PORT}`
@@ -42,6 +43,8 @@ export default defineConfig({
     screenshot: 'only-on-failure',
   },
   projects: [{ name: 'chromium', use: { ...devices['Desktop Chrome'] } }],
+  // Starts the stand-in for TheDiscDB and draws the barcode pictures for the Scan tests
+  globalSetup: './test/e2e/setup.ts',
   globalTeardown: './test/e2e/teardown.ts',
   webServer: {
     command: 'node .output/server/index.mjs',
@@ -68,6 +71,7 @@ export default defineConfig({
       REQUIRE_NETWORK_MOUNT: 'false',
       SETTLE_MINUTES: '10',
       ARM_URL: 'http://127.0.0.1:9', // nothing listens there
+      DISCDB_URL: `http://127.0.0.1:${process.env.E2E_DISCDB_PORT}/graphql/`, // test/fake-discdb.ts
       ARM_PUBLIC_PORT: '8080',
       PICARD_PUBLIC_PORT: '0',
       TMDB_API_KEY: '',

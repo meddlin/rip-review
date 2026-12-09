@@ -54,9 +54,10 @@ type CallOptions = { method?: 'GET' | 'POST'; headers?: Record<string, string> }
 
 /**
  * Start the app. With `dir`, its state (state.db) is kept in that folder and survives stop(), for restarting
- * on the same data; without, a temporary folder is made and removed on stop().
+ * on the same data; without, a temporary folder is made and removed on stop(). `discDbUrl` points it at a
+ * stand-in for TheDiscDB (test/fake-discdb.ts); without, TheDiscDB calls go nowhere.
  */
-export async function startApp({ dir }: { dir?: string } = {}) {
+export async function startApp({ dir, discDbUrl }: { dir?: string; discDbUrl?: string } = {}) {
   const fnIds = serverFnIds()
   const root = dir ?? mkdtempSync(path.join(os.tmpdir(), 'rip-review-it-'))
   const port = await freePort()
@@ -81,6 +82,7 @@ export async function startApp({ dir }: { dir?: string } = {}) {
     TV_DIR: path.join(root, 'nas/tv'),
     REQUIRE_NETWORK_MOUNT: 'false',
     ARM_URL: 'http://127.0.0.1:9', // nothing listens there
+    DISCDB_URL: discDbUrl ?? 'http://127.0.0.1:9/graphql/',
   }
   const child = spawn(process.execPath, [path.join(SERVER_DIR, 'index.mjs')], { env, stdio: ['ignore', 'pipe', 'pipe'] })
   let log = ''

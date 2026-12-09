@@ -2,7 +2,7 @@ import { existsSync } from 'node:fs'
 import path from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { useTempDir } from '../helpers'
+import { jsonResponse, useTempDir } from '../helpers'
 
 const config = vi.hoisted(() => ({ stateDir: '' }))
 vi.mock('../../src/server/config', () => ({ config }))
@@ -45,6 +45,7 @@ describe('tracker storage', () => {
         status: 'to_rip',
         issue: '',
         notes: '',
+        upc: '',
         createdAt: expect.stringMatching(/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/),
         updatedAt: added[0].createdAt,
       },
@@ -213,6 +214,26 @@ describe('shared state database', () => {
     expect(titles()).toEqual(['The Polar Express'])
   })
 
+  it('adds the barcode column to a tracker table made before barcodes, keeping its rows', async () => {
+    // The first version of the tracker had no upc column
+    const { mkdirSync } = await import('node:fs')
+    mkdirSync(config.stateDir, { recursive: true })
+    const old = new DatabaseSync(path.join(config.stateDir, 'state.db'))
+    old.exec(`CREATE TABLE tracker (id INTEGER PRIMARY KEY AUTOINCREMENT, kind TEXT NOT NULL, title TEXT NOT NULL, year TEXT NOT NULL DEFAULT '',
+      edition TEXT NOT NULL DEFAULT '', format TEXT NOT NULL DEFAULT '', status TEXT NOT NULL, issue TEXT NOT NULL DEFAULT '',
+      notes TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+      updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')))`)
+    old.prepare("INSERT INTO tracker (kind, title, status) VALUES ('movie', 'Heat', 'done')").run()
+    old.close()
+
+    expect(tracker.listTracker().map((i) => [i.title, i.status, i.upc])).toEqual([['Heat', 'done', '']])
+    add({ title: 'Paddington 2', upc: '786936889246' })
+    expect(tracker.listTracker().map((i) => i.upc)).toEqual(['', '786936889246'])
+    // and opening it again leaves it be
+    await reload()
+    expect(tracker.listTracker()).toHaveLength(2)
+  })
+
   it('waits up to 5 seconds for another connection’s lock instead of failing at once', async () => {
     const { stateDb } = await import('../../src/server/db')
     expect(stateDb().prepare('PRAGMA busy_timeout').get()).toEqual({ timeout: 5000 })
@@ -229,5 +250,95 @@ describe('shared state database', () => {
     other.close()
     add({ title: 'Heat' })
     expect(titles()).toEqual(['The Polar Express', 'Heat'])
+  })
+})
+
+describe('adding by barcode', () => {
+  // TheDiscDB, as findByBarcode asks it: every title with a release carrying one of the barcodes sent
+  const catalogue = [
+    {
+      title: 'Heat',
+      year: 1995,
+      type: 'Movie',
+      releases: [{ title: 'Ultimate Collector’s Edition 4K', year: 2022, upc: '786936889246', discs: [{ format: 'Blu-Ray' }, { format: 'UHD' }] }],
+    },
+    { title: '24', year: 2001, type: 'Series', releases: [{ title: 'Season 1', year: 2002, upc: '024543636960', discs: [{ format: 'DVD' }] }] },
+    { title: 'Back to the Future', year: 1985, type: 'Movie', releases: [{ title: 'Trilogy', year: 2010, upc: '025192093821', discs: [{ format: 'Blu-ray' }] }] },
+    { title: 'Back to the Future Part II', year: 1989, type: 'Movie', releases: [{ title: 'Trilogy', year: 2010, upc: '025192093821', discs: [{ format: 'Blu-ray' }] }] },
+  ]
+  const fetchMock = vi.fn(async (_url: string, init: RequestInit) => {
+    const { upcs } = JSON.parse(String(init.body)).variables as { upcs: string[] }
+    const nodes = catalogue.filter((m) => m.releases.some((r) => upcs.includes(r.upc)))
+    return jsonResponse({ data: { mediaItems: { nodes } } })
+  })
+  beforeEach(() => {
+    fetchMock.mockClear()
+    vi.stubGlobal('fetch', fetchMock)
+  })
+  const rows = () => tracker.listTracker().map((i) => [i.title, i.year, i.kind, i.edition, i.format, i.status, i.upc])
+
+  it('adds the disc TheDiscDB finds, with its year, type, format and barcode', async () => {
+    const r = await tracker.addByBarcode('786936889246', 'to_rip')
+    expect(r).toMatchObject({ code: '786936889246', state: 'added', release: 'Ultimate Collector’s Edition 4K', skipped: [] })
+    expect(rows()).toEqual([['Heat', '1995', 'movie', '', 'uhd', 'to_rip', '786936889246']])
+    expect(r.state === 'added' && r.added).toEqual(tracker.listTracker())
+  })
+
+  it('adds a TV season as its own row, with the status asked for', async () => {
+    await tracker.addByBarcode('024543636960', 'wanted')
+    expect(rows()).toEqual([['24', '2001', 'tv', 'Season 1', 'dvd', 'wanted', '024543636960']])
+  })
+
+  it('adds every title of a box set', async () => {
+    const r = await tracker.addByBarcode('025192093821', 'done')
+    expect(r.state === 'added' && r.added.map((i) => i.title)).toEqual(['Back to the Future', 'Back to the Future Part II'])
+    expect(r.state === 'added' && r.release).toBe('Trilogy')
+  })
+
+  it('says a barcode is already on the list without looking it up again, however it is written', async () => {
+    await tracker.addByBarcode('786936889246', 'to_rip')
+    fetchMock.mockClear()
+    for (const code of ['786936889246', '0786936889246']) {
+      const r = await tracker.addByBarcode(code, 'done')
+      expect(r).toMatchObject({ code: '786936889246', state: 'on_list', items: [{ title: 'Heat', status: 'to_rip' }] })
+    }
+    expect(fetchMock).not.toHaveBeenCalled()
+    expect(rows()).toHaveLength(1)
+  })
+
+  it('skips a title already on the list without a barcode, and says so', async () => {
+    add({ title: 'Heat', year: '1995', status: 'done' })
+    const r = await tracker.addByBarcode('786936889246', 'to_rip')
+    expect(r).toMatchObject({ state: 'added', added: [], skipped: [{ name: 'Heat (1995)', reason: 'Heat (1995) is already on the list (Ripped)' }] })
+    expect(rows()).toEqual([['Heat', '1995', 'movie', '', '', 'done', '']])
+  })
+
+  it('reports a barcode TheDiscDB does not know, and adds nothing', async () => {
+    expect(await tracker.addByBarcode('036000291452', 'to_rip')).toEqual({ code: '036000291452', state: 'not_found' })
+    expect(rows()).toEqual([])
+  })
+
+  it('finds a barcode added by hand (after TheDiscDB did not know it) on the next scan', async () => {
+    add({ title: 'Some Indie Film', upc: '036000291452' })
+    expect(await tracker.addByBarcode('036000291452', 'to_rip')).toMatchObject({ state: 'on_list', items: [{ title: 'Some Indie Film' }] })
+  })
+
+  it('refuses a bad barcode or status before looking anything up', async () => {
+    await expect(tracker.addByBarcode('786936889247', 'to_rip')).rejects.toThrow("isn't a valid barcode")
+    await expect(tracker.addByBarcode(42, 'to_rip')).rejects.toThrow('Barcode must be text.')
+    await expect(tracker.addByBarcode('786936889246', 'attention')).rejects.toThrow('Unknown status: "attention"')
+    await expect(tracker.addByBarcode('786936889246', 'lost')).rejects.toThrow('Unknown status: "lost"')
+    expect(fetchMock).not.toHaveBeenCalled()
+  })
+
+  it('adds as To rip when no status is given', async () => {
+    await tracker.addByBarcode('786936889246', undefined)
+    expect(tracker.listTracker()[0].status).toBe('to_rip')
+  })
+
+  it('fails without adding anything when TheDiscDB cannot be reached', async () => {
+    fetchMock.mockImplementationOnce(async () => jsonResponse({}, 503))
+    await expect(tracker.addByBarcode('786936889246', 'to_rip')).rejects.toThrow('TheDiscDB error 503')
+    expect(rows()).toEqual([])
   })
 })

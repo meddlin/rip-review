@@ -54,10 +54,20 @@ A list you keep by hand of the discs you're working through: what's left to rip,
 
 - Each title is **To rip** (you own it), **Needs attention** (ripped, but something's wrong), **Want to buy** (you don't own it yet) or **Ripped**. The bar at the top shows how many of the discs you own are ripped.
 - **Add to the list:** the title, and if you like the year, a season or edition (`Season 2`, `Extended Edition`; each season of a show gets its own row), the format and a note. **Several at once** takes a pasted list, one title per line: `Heat (1995)`, just the title, or title and year columns copied from a spreadsheet. A title that's already on the list is skipped, not added twice.
+- **Scan barcodes** adds discs from the barcode on the back of the case, which is quicker than typing when you have a shelf of them. Each barcode is looked up on [TheDiscDB](https://thediscdb.com), and a disc it knows is added straight away with its title, year, movie or TV, season (`Season 1`, `Complete Series`) and format (DVD, Blu-ray or 4K UHD). **Undo** takes it off again. For a barcode TheDiscDB doesn't know (it's a community catalogue, so some discs, more often DVDs, aren't in it), type the title, as `Title (Year)` if you like; the barcode is kept with it, so scanning that case again says it's already on the list. **Add as** picks the status: To rip, Want to buy (scanning in a shop), or Ripped (for discs you ripped before keeping this list). Ways to scan:
+  - **Start camera** (only on an HTTPS address, see below): point the phone at one case after another. It beeps for each barcode it reads, and a case it already read is ignored.
+  - **Take a photo** opens the camera for one photo; **Choose photos** takes several from your photo library at once. One photo can hold several cases: lay a few face down and get close enough that each barcode is sharp.
+  - **Or type the barcode** (12 or 13 digits). A USB or Bluetooth barcode scanner types the digits and presses Enter for you, so it works here too.
+
+  A barcode with a misread digit is caught by its check digit and not looked up. The barcode is in the CSV export, and the search box finds it.
 - **Change a title's status** in its row. **Needs attention** asks what's wrong, for example *Bonus features not detected* for a movie whose extras didn't come through (common problems are suggested). Setting it back to **Ripped** once it's fixed clears that.
 - **In library** shows a ✓ when the title is already on the NAS: a movie folder with a video file, matched by title and year, or a show with episodes. A TV row that names seasons (`Season 2`, `S03`, `Seasons 1-3`) needs each of them to have episodes. Click the ✓ to open the title in the library. The library is read once each time you open the page; if a share can't be read (the NAS isn't mounted), its rows show **?** and a note says why, rather than looking unripped.
 - Filter by status or type (the address keeps the filter, so you can bookmark *Needs attention*), search titles and notes, and sort by title or last changed. **Export CSV** downloads the rows shown, for a spreadsheet or a backup.
 - The list is kept in `state.db` in `STATE_DIR`, next to the save history; back up that folder to keep it.
+
+### Live scanning needs HTTPS
+
+Browsers only let a page use the live camera when it's opened over HTTPS (or on the same computer, as `localhost`). At the usual `http://<host>:8090` address, Scan barcodes offers **Take a photo** and **Choose photos** instead, and says so. To scan live from your phone, put HTTPS in front of rip-review, for example with `tailscale serve --bg 8090` on the host if you use [Tailscale](https://tailscale.com/kb/1312/serve), or a reverse proxy such as Caddy with a certificate your phone trusts. Nothing else changes: the barcode reader runs in the browser and is served by rip-review itself, so it works without internet access (looking a barcode up on TheDiscDB is done by the server).
 
 ## Rejected
 

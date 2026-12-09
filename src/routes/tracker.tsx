@@ -1,5 +1,6 @@
-import { useMemo, useRef, useState, type FormEvent } from 'react'
+import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
 import { Link, createFileRoute } from '@tanstack/react-router'
+import { ScanPanel } from '~/components/ScanPanel'
 import { useAction, useAsync } from '~/lib/hooks'
 import {
   COMMON_ISSUES,
@@ -36,7 +37,7 @@ export const Route = createFileRoute('/tracker')({
   errorComponent: ({ error }) => <div className="banner bad">{(error as Error).message}</div>,
 })
 
-const BLANK: TrackerInput = { kind: 'movie', title: '', year: '', edition: '', format: '', status: 'to_rip', issue: '', notes: '' }
+const BLANK: TrackerInput = { kind: 'movie', title: '', year: '', edition: '', format: '', status: 'to_rip', issue: '', notes: '', upc: '' }
 
 function Tracker() {
   const items = Route.useLoaderData()
@@ -80,7 +81,8 @@ function Tracker() {
       {items.length === 0 ? (
         <p className="muted">
           Nothing on the list yet. Add each disc you own as <strong>To rip</strong>, discs you'd like as <strong>Want to buy</strong>, and finished ones as{' '}
-          <strong>Ripped</strong>. <strong>Several at once</strong> takes a pasted list.
+          <strong>Ripped</strong>. <strong>Several at once</strong> takes a pasted list, and <strong>Scan barcodes</strong> reads the barcodes on the cases with
+          your phone's camera.
         </p>
       ) : (
         <>
@@ -238,19 +240,47 @@ function IssueField({ value, onChange, autoFocus = false }: { value: string; onC
   )
 }
 
+type AddMode = 'one' | 'many' | 'scan'
+const ADD_MODES: [AddMode, string][] = [
+  ['one', 'One title'],
+  ['many', 'Several at once'],
+  ['scan', 'Scan barcodes'],
+]
+
+/** Adding to the list: one title, a pasted list, or scanning the barcodes on the cases. */
 function AddPanel() {
-  const [many, setMany] = useState(false)
+  const [mode, setMode] = useState<AddMode>('one')
+  return (
+    <section className="panel stack" aria-labelledby="add-heading">
+      <div className="row" style={{ justifyContent: 'space-between' }}>
+        <h2 id="add-heading" style={{ margin: 0 }}>
+          Add to the list
+        </h2>
+        <div className="row" role="group" aria-label="How to add">
+          {ADD_MODES.map(([m, label]) => (
+            <button key={m} type="button" className={`small ${mode === m ? 'primary' : ''}`} aria-pressed={mode === m} onClick={() => setMode(m)}>
+              {label}
+            </button>
+          ))}
+        </div>
+      </div>
+      {mode === 'scan' ? <ScanPanel /> : <AddForm many={mode === 'many'} />}
+    </section>
+  )
+}
+
+function AddForm({ many }: { many: boolean }) {
   const [form, setForm] = useState<TrackerInput>(BLANK)
   const [pasted, setPasted] = useState('')
   const [result, setResult] = useState<{ added: TrackerItem[]; skipped: { name: string; reason: string }[] } | null>(null)
   const { act, error, busy, setError } = useAction()
   const formRef = useRef<HTMLFormElement>(null)
   const pastedTitles = useMemo(() => parseBulkTitles(pasted), [pasted])
-  const switchTo = (several: boolean) => {
-    setMany(several)
+  // A message about the other way of adding doesn't belong under this one
+  useEffect(() => {
     setResult(null)
     setError('')
-  }
+  }, [many])
 
   const submit = async (e: FormEvent) => {
     e.preventDefault()
@@ -269,18 +299,7 @@ function AddPanel() {
   }
 
   return (
-    <form className="panel stack" aria-label="Add to the list" onSubmit={submit} ref={formRef}>
-      <div className="row" style={{ justifyContent: 'space-between' }}>
-        <h2 style={{ margin: 0 }}>Add to the list</h2>
-        <div className="row" role="group" aria-label="How many">
-          <button type="button" className={`small ${many ? '' : 'primary'}`} aria-pressed={!many} onClick={() => switchTo(false)}>
-            One title
-          </button>
-          <button type="button" className={`small ${many ? 'primary' : ''}`} aria-pressed={many} onClick={() => switchTo(true)}>
-            Several at once
-          </button>
-        </div>
-      </div>
+    <form className="stack" onSubmit={submit} ref={formRef}>
       {many ? (
         <>
           <label>
