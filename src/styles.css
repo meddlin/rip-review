@@ -82,6 +82,20 @@ tr.diff td { background: var(--warn-bg); }
 .thumbs button { padding: 0; border: 0; background: none; border-radius: 4px; cursor: zoom-in; line-height: 0; }
 .thumbs button:hover img, .thumbs button:focus-visible img { outline: 2px solid var(--accent); outline-offset: 1px; }
 .thumbs img { width: 96px; height: 54px; object-fit: cover; border-radius: 4px; background: #000; }
+.thumbs button.play { width: 32px; height: 54px; line-height: 1; border-radius: 4px; background: var(--border); color: var(--text); cursor: pointer; font-size: 1rem; }
+.thumbs button.play:hover, .thumbs button.play:focus-visible { background: var(--accent); color: var(--accent-text); }
+dialog.player { padding: 0.5rem; max-width: min(1280px, 95vw); width: 95vw; }
+dialog.player::backdrop { background: rgba(0, 0, 0, 0.85); }
+dialog.player .screen { position: relative; background: #000; border-radius: 4px; line-height: 0; }
+dialog.player video { display: block; width: 100%; max-height: calc(90vh - 7rem); aspect-ratio: 16 / 9; object-fit: contain; cursor: pointer; }
+dialog.player .screen:fullscreen video { max-height: none; height: 100%; }
+dialog.player .overlay { position: absolute; inset: 0; display: grid; place-items: center; color: #fff; line-height: 1.4; padding: 1rem; text-align: center; pointer-events: none; }
+dialog.player .controls { display: flex; align-items: center; gap: 0.4rem; margin-top: 0.5rem; }
+dialog.player .controls input[type='range'] { flex: 1; min-width: 0; }
+dialog.player .controls select { min-width: 0; max-width: 24rem; }
+dialog.player .time { white-space: nowrap; min-width: 8.5em; }
+dialog.player .spacer { flex: 1; }
+dialog.player .caption { font-size: 0.8rem; margin-top: 0.4rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 dialog.frame-viewer { padding: 0.5rem; max-width: min(1280px, 95vw); width: 95vw; cursor: zoom-out; }
 dialog.frame-viewer::backdrop { background: rgba(0, 0, 0, 0.75); }
 dialog.frame-viewer img { display: block; width: 100%; max-height: calc(90vh - 3rem); object-fit: contain; background: #000 center / contain no-repeat; border-radius: 4px; }
