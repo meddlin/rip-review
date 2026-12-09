@@ -7,6 +7,20 @@ export function previewUrl(id: string, rel: string, start: number, audio: number
   return `/api/preview?id=${encodeURIComponent(id)}&f=${encodeURIComponent(rel)}&t=${Math.round(start)}&a=${audio}`
 }
 
+/**
+ * The title as an HLS playlist, for Safari, which won't play the MP4 stream. `player` is a random id for
+ * this player, which the server uses for its ffmpeg (src/server/hls.ts).
+ */
+export function hlsUrl(id: string, rel: string, audio: number, player: string) {
+  return `/api/preview?id=${encodeURIComponent(id)}&f=${encodeURIComponent(rel)}&a=${audio}&hls=${player}`
+}
+
+/** Whether this browser plays HLS itself (Safari, and browsers on iPhone and iPad). */
+export const playsHls = () => document.createElement('video').canPlayType('application/vnd.apple.mpegurl') !== ''
+
+/** A random player id. (Not crypto.randomUUID, which a page served over plain HTTP doesn't have.) */
+const newPlayerId = () => Array.from(crypto.getRandomValues(new Uint8Array(12)), (b) => b.toString(16).padStart(2, '0')).join('')
+
 /** 1:02:03, or 2:03 under an hour */
 export function clock(seconds: number) {
   const s = Math.max(0, Math.floor(seconds))
@@ -16,7 +30,8 @@ export function clock(seconds: number) {
 
 /**
  * Watch one title in a dialog. The server transcodes as it streams, so the browser can't seek by itself:
- * seeking (the bar, the jump buttons, ← / →) asks for a new stream from that point.
+ * seeking (the bar, the jump buttons, ← / →) asks for a new stream from that point. Safari gets HLS
+ * instead, which seeks like an ordinary video.
  */
 export function VideoPlayer({
   id,
@@ -42,6 +57,9 @@ export function VideoPlayer({
   const [playing, setPlaying] = useState(false)
   const [waiting, setWaiting] = useState(true)
   const [error, setError] = useState('')
+  const [hls] = useState(playsHls)
+  const [player] = useState(newPlayerId)
+  const resumeAt = useRef(start) // HLS: where to go once the playlist has loaded
   const duration = info?.duration ?? row.length ?? 0
 
   useEffect(() => {
@@ -68,12 +86,18 @@ export function VideoPlayer({
       v.pause()
       v.removeAttribute('src')
       v.load()
+      if (hls) void fetch(`/api/preview?hls=${player}`, { method: 'DELETE', keepalive: true }).catch(() => {})
     }
-  }, [])
+  }, [hls, player])
 
   const seek = (to: number) => {
     const t = Math.min(Math.max(0, to), Math.max(0, duration - 1))
     setError('')
+    if (hls) {
+      video.current!.currentTime = t
+      setPos(t)
+      return
+    }
     setWaiting(true)
     setFrom(t)
     setPos(t)
@@ -85,9 +109,11 @@ export function VideoPlayer({
     else v.pause()
   }
   const fullscreen = () => {
-    const box = video.current!.parentElement!
+    const v = video.current! as HTMLVideoElement & { webkitEnterFullscreen?: () => void }
+    const box = v.parentElement!
     if (document.fullscreenElement) void document.exitFullscreen()
-    else void box.requestFullscreen?.().catch(() => {})
+    else if (box.requestFullscreen) void box.requestFullscreen().catch(() => {})
+    else v.webkitEnterFullscreen?.() // iPhone: only the video itself goes full screen
   }
 
   const shown = drag ?? pos
@@ -111,12 +137,17 @@ export function VideoPlayer({
       <div className="screen">
         <video
           ref={video}
-          src={`${previewUrl(id, row.rel, from, audio)}&take=${take}`}
+          src={hls ? hlsUrl(id, row.rel, audio, player) : `${previewUrl(id, row.rel, from, audio)}&take=${take}`}
           autoPlay
           playsInline
           onClick={toggle}
           onDoubleClick={fullscreen}
-          onTimeUpdate={(e) => setPos(from + e.currentTarget.currentTime)}
+          onLoadedMetadata={(e) => {
+            if (hls && resumeAt.current > 0) e.currentTarget.currentTime = resumeAt.current
+            resumeAt.current = 0
+          }}
+          onTimeUpdate={(e) => setPos((hls ? 0 : from) + e.currentTarget.currentTime)}
+          onCanPlay={() => setWaiting(false)} // autoplay may be refused (iPhone, iPad): then it waits for ▶
           onPlaying={() => setWaiting(false)}
           onWaiting={() => setWaiting(true)}
           onPlay={() => setPlaying(true)}
@@ -170,7 +201,8 @@ export function VideoPlayer({
             value={audio}
             onChange={(e) => {
               setAudio(Number(e.target.value))
-              seek(pos)
+              if (hls) resumeAt.current = pos // a new playlist, from the start
+              else seek(pos)
             }}
           >
             {info.audio.map((a) => (

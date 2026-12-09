@@ -1,7 +1,7 @@
 // Watching a ripped title in the browser. Rips are MKVs with codecs browsers can't play (TrueHD/DTS audio,
 // HEVC/HDR or MPEG-2 video), so ffmpeg turns them into a small H.264/AAC MP4 as they're watched, from any
 // point. Nothing is written to disk: the MP4 is streamed straight to the browser and ffmpeg stops when the
-// player is closed.
+// player is closed. Safari won't play a stream like this, so it gets HLS instead (hls.ts).
 import { spawn, type ChildProcess } from 'node:child_process'
 import { promises as fs } from 'node:fs'
 import { run } from './util'
@@ -73,22 +73,26 @@ async function readInfo(file: string): Promise<PreviewInfo> {
 /** Preview height: small enough for ffmpeg to keep up with a 4K source on a modest VM. */
 const HEIGHT = 540
 
-/** ffmpeg arguments for a fragmented (streamable) MP4 of `file` from `start` seconds, with audio track `audio`. */
-export function previewArgs(file: string, { start, audio, hdr }: { start: number; audio: number; hdr: boolean }): string[] {
-  const filters = [
+/** The video filters: deinterlace, shrink, and tone map HDR. */
+export function previewFilters(hdr: boolean) {
+  return [
     'bwdif=deint=interlaced', // DVDs are interlaced; progressive frames pass through untouched
     `scale=-2:${HEIGHT}`,
     // HDR (4K Blu-ray) looks grey and washed out unless it's tone mapped to SDR
     ...(hdr ? ['zscale=t=linear:npl=100', 'format=gbrpf32le', 'zscale=p=bt709', 'tonemap=hable:desat=0', 'zscale=t=bt709:m=bt709:r=tv'] : []),
     'format=yuv420p',
-  ]
+  ].join(',')
+}
+
+/** ffmpeg arguments for a fragmented (streamable) MP4 of `file` from `start` seconds, with audio track `audio`. */
+export function previewArgs(file: string, { start, audio, hdr }: { start: number; audio: number; hdr: boolean }): string[] {
   return [
     '-v', 'error', '-nostdin',
     '-ss', Math.max(0, start).toFixed(1),
     '-i', file,
     '-map', '0:v:0', '-map', `0:a:${audio}?`,
     '-sn', '-dn',
-    '-vf', filters.join(','),
+    '-vf', previewFilters(hdr),
     '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '26', '-g', '48',
     '-c:a', 'aac', '-ac', '2', '-b:a', '160k',
     '-movflags', 'frag_keyframe+empty_moov+default_base_moof',
