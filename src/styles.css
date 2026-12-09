@@ -84,6 +84,11 @@ tr.diff td { background: var(--warn-bg); }
 .thumbs img { width: 96px; height: 54px; object-fit: cover; border-radius: 4px; background: #000; }
 .thumbs button.play { width: 32px; height: 54px; line-height: 1; border-radius: 4px; background: var(--border); color: var(--text); cursor: pointer; font-size: 1rem; }
 .thumbs button.play:hover, .thumbs button.play:focus-visible { background: var(--accent); color: var(--accent-text); }
+button.audio-toggle { align-self: flex-start; white-space: nowrap; }
+button.audio-toggle.trimmed { border-color: var(--accent); }
+tr.has-tracks td { border-bottom: 0; }
+tr.audio-tracks td { background: var(--bg); padding: 0.6rem 0.75rem 0.75rem; }
+tr.audio-tracks .track label { font-size: 0.9rem; }
 dialog.player { padding: 0.5rem; max-width: min(1280px, 95vw); width: 95vw; }
 dialog.player::backdrop { background: rgba(0, 0, 0, 0.85); }
 dialog.player .screen { position: relative; background: #000; border-radius: 4px; line-height: 0; }

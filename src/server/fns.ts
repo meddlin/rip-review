@@ -14,9 +14,10 @@ import { isAuthed, login, logout, requireAuth } from './auth'
 import * as beets from './beets'
 import { config, publicConfig } from './config'
 import { recentSaves, recordSave, savesForLabel } from './history'
-import { inPlaceConflicts, libraryIndex, moveFile, mountProblems, nextEpisode, renameInLibrary, reorganizeInPlace, scanMovies, scanShows } from './library'
+import { inPlaceConflicts, libraryIndex, moveFile, moveKeepingAudio, mountProblems, nextEpisode, renameInLibrary, reorganizeInPlace, scanMovies, scanShows } from './library'
 import { getRelease, searchReleases } from './musicbrainz'
 import { probe } from './probe'
+import { previewInfo } from './preview'
 import { libraryMovieId, videoSource } from './sources'
 import { deleteWorkItem, listAlbumRips, listVideoRips, listWorkItems, readAlbum, settleMs, videoFiles } from './staging'
 import { addTask, listTasks, lockedPaths } from './tasks'
@@ -180,11 +181,22 @@ async function prepareVideoSave(data: SaveVideoData) {
   const { folder, kind } = src
   const actual = new Set(await videoFiles(folder))
   for (const f of data.files) if (!actual.has(f.rel)) throw new Error(`Unknown file ${f.rel}`)
+  const audioErrors: string[] = []
+  const files = await Promise.all(data.files.map(async (f) => {
+    if (!f.audio || f.role === 'ignore' || f.role === 'playall') return f
+    const count = (await previewInfo(path.join(folder, f.rel))).audio.length
+    const missing = f.audio.filter((a) => a >= count)
+    if (missing.length) audioErrors.push(`${f.rel} has no audio track ${missing.map((a) => a + 1).join(', ')}.`)
+    // Every track ticked: nothing to leave out, so the file is moved as it is
+    const keepsAll = count > 0 && Array.from({ length: count }, (_, i) => i).every((i) => f.audio!.includes(i))
+    return keepsAll ? { ...f, audio: undefined } : f
+  }))
   let existingShowFolder: string | null = null
   let existingMovieFolder: string | null = null
   if (data.type === 'tv') existingShowFolder = findDuplicates(await scanShows(), { title: data.title, year: data.tmdbId ? data.year : '', tmdbId: data.tmdbId })[0]?.name ?? null
   else if (data.versionLabel?.trim()) existingMovieFolder = findDuplicates(await otherMovies(src.origin === 'library' ? src.name : null), data)[0]?.name ?? null
-  const plan = planVideoSave({ ...data, existingShowFolder, existingMovieFolder })
+  const plan = planVideoSave({ ...data, files, existingShowFolder, existingMovieFolder })
+  plan.errors.push(...audioErrors)
   const root = data.type === 'movie' ? config.moviesDir : config.tvDir
   const conflicts: string[] = []
   if (src.origin === 'library') conflicts.push(...(await inPlaceConflicts({ src: folder, root, plan })))
@@ -212,11 +224,21 @@ export const saveVideo = createServerFn({ method: 'POST' }).middleware([authed])
     const task = addTask(`Save ${p.plan.folder}`, [p.folder], async (update) => {
       let done = 0
       for (const [i, m] of p.plan.moves.entries()) {
-        update({ message: `Copying ${m.dest}`, transfer: { done, total, rate: null } })
-        await moveFile(path.join(p.folder, m.rel), path.join(p.root, m.dest), (r) => {
-          const copied = done + Math.min(r.bytes, sizes[i])
-          update({ progress: Math.round((copied / (total || 1)) * 100), transfer: { done: copied, total, rate: r.rate } })
-        })
+        const [src, dest] = [path.join(p.folder, m.rel), path.join(p.root, m.dest)]
+        update({ message: `Copying ${m.dest}${m.audio ? ` with ${tracksText(m.audio)} only` : ''}`, transfer: { done, total, rate: null } })
+        const copied = (bytes: number, rate: number | null) => {
+          const sofar = done + Math.min(bytes, sizes[i])
+          update({ progress: Math.round((sofar / (total || 1)) * 100), transfer: { done: sofar, total, rate } })
+        }
+        if (m.audio) {
+          // ffmpeg reports how far into the title it is; the speed is the source read so far
+          const started = Date.now()
+          await moveKeepingAudio(src, dest, m.audio, (fraction) => {
+            const bytes = fraction * sizes[i]
+            const seconds = (Date.now() - started) / 1000
+            copied(bytes, seconds > 1 ? bytes / seconds : null)
+          })
+        } else await moveFile(src, dest, (r) => copied(r.bytes, r.rate))
         done += sizes[i]
       }
       await removeEmptyDirs(p.folder)
@@ -228,6 +250,9 @@ export const saveVideo = createServerFn({ method: 'POST' }).middleware([authed])
     })
     return { taskId: task.id }
   })
+
+/** "audio track 12" / "audio tracks 1, 2": 0-based track numbers as the review page shows them. */
+const tracksText = (audio: number[]) => `audio track${audio.length === 1 ? '' : 's'} ${audio.map((a) => a + 1).join(', ')}`
 
 /** Sort out a movie folder already in the library: rename its files in place, move unwanted titles to Rejected. */
 function reorganizeLibraryMovie(name: string, p: Awaited<ReturnType<typeof prepareVideoSave>>, data: SaveVideoData) {
@@ -250,9 +275,15 @@ function reorganizeLibraryMovie(name: string, p: Awaited<ReturnType<typeof prepa
         throw e
       }
     }
+    const trimmed = p.plan.moves.filter((m) => m.audio)
+    for (const [i, m] of trimmed.entries()) {
+      update({ message: `Rewriting ${m.rel} with ${tracksText(m.audio!)} only`, progress: 0 })
+      const file = path.join(p.folder, m.rel)
+      await moveKeepingAudio(file, file, m.audio!, (f) => update({ progress: Math.round(((i + f) / trimmed.length) * 100) }))
+    }
     const { folder } = await reorganizeInPlace({ src: p.folder, root: p.root, plan: p.plan }, (message) => update({ message }))
     recordSave({ kind: data.type, label: null, title: data.title, year: data.year, tmdb_id: data.tmdbId, mb_albumid: null, nas_path: folder })
-    return `Renamed ${p.plan.moves.length} file(s) in ${folder}${p.plan.reject.length ? `; ${p.plan.reject.length} moved to Rejected` : ''}.`
+    return `Renamed ${p.plan.moves.length} file(s) in ${folder}${trimmed.length ? `; ${trimmed.length} rewritten with fewer audio tracks` : ''}${p.plan.reject.length ? `; ${p.plan.reject.length} moved to Rejected` : ''}.`
   })
 }
 

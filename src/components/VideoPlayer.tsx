@@ -18,12 +18,24 @@ export function clock(seconds: number) {
  * Watch one title in a dialog. The server transcodes as it streams, so the browser can't seek by itself:
  * seeking (the bar, the jump buttons, ← / →) asks for a new stream from that point.
  */
-export function VideoPlayer({ id, row, start = 0, onClose }: { id: string; row: { rel: string; length: number | null }; start?: number; onClose: () => void }) {
+export function VideoPlayer({
+  id,
+  row,
+  start = 0,
+  audio: startAudio = 0,
+  onClose,
+}: {
+  id: string
+  row: { rel: string; length: number | null }
+  start?: number
+  audio?: number // audio track to start with (0-based)
+  onClose: () => void
+}) {
   const dialog = useRef<HTMLDialogElement>(null)
   const video = useRef<HTMLVideoElement>(null)
   const [info, setInfo] = useState<Info | null>(null)
   const [from, setFrom] = useState(start) // where the current stream starts
-  const [audio, setAudio] = useState(0)
+  const [audio, setAudio] = useState(startAudio)
   const [take, setTake] = useState(0) // a new stream even when seeking to where the current one started
   const [pos, setPos] = useState(start)
   const [drag, setDrag] = useState<number | null>(null)

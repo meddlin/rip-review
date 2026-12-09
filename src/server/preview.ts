@@ -3,6 +3,7 @@
 // point. Nothing is written to disk: the MP4 is streamed straight to the browser and ffmpeg stops when the
 // player is closed.
 import { spawn, type ChildProcess } from 'node:child_process'
+import { promises as fs } from 'node:fs'
 import { run } from './util'
 
 export type AudioTrack = { index: number; label: string }
@@ -29,8 +30,26 @@ function languageName(code: string) {
   }
 }
 
-/** Length, whether the video is HDR (needs tone mapping to look right), and the audio tracks. */
+const infoCache = new Map<string, PreviewInfo>()
+
+/**
+ * Length, whether the video is HDR (needs tone mapping to look right), and the audio tracks. Cached by
+ * path+size+mtime: the review page's save preview checks the audio tracks on every change.
+ */
 export async function previewInfo(file: string): Promise<PreviewInfo> {
+  let key: string | null = null
+  try {
+    const st = await fs.stat(file)
+    key = `${file}:${st.size}:${st.mtimeMs}`
+  } catch {}
+  const hit = key && infoCache.get(key)
+  if (hit) return hit
+  const info = await readInfo(file)
+  if (key && info.duration !== null) infoCache.set(key, info) // not a failed read: try again next time
+  return info
+}
+
+async function readInfo(file: string): Promise<PreviewInfo> {
   const r = await run(
     'ffprobe',
     ['-v', 'error', '-show_entries', 'format=duration:stream=index,codec_type,codec_name,profile,channels,color_transfer:stream_tags=language,title', '-of', 'json', file],
