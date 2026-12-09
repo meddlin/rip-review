@@ -3,7 +3,7 @@ import { readFile } from 'node:fs/promises'
 import { expect, test, type Page } from '@playwright/test'
 import { clearLibrary, clearTracker, libraryFiles, rows, seedTracker, signIn } from './helpers'
 
-const addForm = (page: Page) => page.getByRole('form', { name: 'Add to the list' })
+const addForm = (page: Page) => page.getByRole('region', { name: 'Add to the list' })
 const progress = (page: Page) => page.locator('.panel', { has: page.getByRole('progressbar') })
 const filterButton = (page: Page, label: string) => page.getByRole('group', { name: 'Show' }).getByRole('button', { name: new RegExp(`^${label} \\d+$`) })
 
@@ -319,7 +319,7 @@ test.describe('signed in', () => {
     expect(download.suggestedFilename()).toMatch(/^ripping-tracker-\d{4}-\d\d-\d\d\.csv$/)
     const csv = await readFile((await download.path())!, 'utf8')
     const lines = csv.split('\r\n')
-    expect(lines[0]).toBe('﻿Title,Year,Type,Season or edition,Format,Status,Needs attention,Notes,Added,Last changed')
+    expect(lines[0]).toBe('﻿Title,Year,Type,Season or edition,Format,Status,Needs attention,Notes,Barcode,Added,Last changed')
     expect(lines[1]).toMatch(/^The Polar Express,2004,Movie,,Blu-ray,Needs attention,Bonus features not detected,,/)
     expect(lines).toHaveLength(3) // header, one row, and the final line break
 

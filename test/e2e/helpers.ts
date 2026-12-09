@@ -72,3 +72,15 @@ export async function rows(page: Page) {
     trs.map((tr) => `${tr.querySelector('strong')?.textContent ?? '(editing)'} | ${tr.querySelector('select')?.selectedOptions[0]?.textContent ?? ''}`),
   )
 }
+
+/** Open the Tracker page in Scan barcodes mode. */
+export async function openScan(page: Page) {
+  await page.goto('/tracker')
+  await page.getByRole('button', { name: 'Scan barcodes' }).click()
+}
+
+/** What the Scan mode lists for each barcode scanned, newest first. */
+export const scanResults = (page: Page) => page.getByRole('list', { name: 'Scanned barcodes' }).getByRole('listitem')
+
+/** What the Scan mode lists for one barcode. */
+export const scanResult = (page: Page, code: string) => scanResults(page).filter({ hasText: code })

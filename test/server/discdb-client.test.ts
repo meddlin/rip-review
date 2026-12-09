@@ -73,3 +73,40 @@ describe('searchDiscDb', () => {
     await expect(ddb.searchDiscDb('Heat', '')).rejects.toThrow('TheDiscDB error 502')
   })
 })
+
+describe('findByBarcode', () => {
+  const heat = { title: 'Heat', year: 1995, type: 'Movie', releases: [{ title: '4K', year: 2022, upc: '786936889246', discs: [{ format: 'UHD' }] }] }
+
+  it('asks for the barcode both as UPC-A and as EAN-13', async () => {
+    fetchMock.mockImplementationOnce(async () => jsonResponse({ data: { mediaItems: { nodes: [heat] } } }))
+    expect(await ddb.findByBarcode('786936889246')).toEqual([heat])
+    const { url, body } = sent()
+    expect(url).toBe('https://discdb.test/graphql/')
+    expect(body.variables).toEqual({ upcs: ['786936889246', '0786936889246'] })
+    expect(body.query).toContain('releases: { some: { upc: { in: $upcs } } }')
+  })
+
+  it('returns nothing for a barcode it does not know', async () => {
+    expect(await ddb.findByBarcode('036000291452')).toEqual([])
+  })
+
+  it('caches answers for an hour, found or not', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.setSystemTime(new Date('2026-12-01T12:00:00Z'))
+    await ddb.findByBarcode('036000291452')
+    await ddb.findByBarcode('036000291452')
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+    vi.setSystemTime(new Date('2026-12-01T13:01:00Z'))
+    await ddb.findByBarcode('036000291452')
+    expect(fetchMock).toHaveBeenCalledTimes(2)
+  })
+
+  it('reports GraphQL and HTTP errors, and does not cache them', async () => {
+    fetchMock.mockImplementationOnce(async () => jsonResponse({ errors: [{ message: 'The field `upc` does not exist' }] }))
+    await expect(ddb.findByBarcode('786936889246')).rejects.toThrow('TheDiscDB: The field `upc` does not exist')
+    fetchMock.mockImplementationOnce(async () => jsonResponse({}, 502))
+    await expect(ddb.findByBarcode('786936889246')).rejects.toThrow('TheDiscDB error 502')
+    await ddb.findByBarcode('786936889246')
+    expect(fetchMock).toHaveBeenCalledTimes(3)
+  })
+})

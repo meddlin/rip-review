@@ -1,7 +1,9 @@
 // The ripping tracker's rows in sqlite (state.db). Everything coming from the browser is checked by
 // cleanTrackerInput before it's written, and a disc can only be on the list once.
+import { barcodeKey, cleanBarcode, rowsForBarcode, SCAN_STATUSES, type ScanResult, type ScanStatus } from '../lib/barcode'
 import { cleanTrackerInput, displayName, sameDisc, STATUS_LABEL, type TrackerInput, type TrackerItem } from '../lib/tracker'
 import { stateDb } from './db'
+import { findByBarcode } from './discdb'
 
 type Row = Omit<TrackerItem, 'createdAt' | 'updatedAt'> & { created_at: string; updated_at: string }
 
@@ -47,7 +49,7 @@ export function addTrackerItems(inputs: unknown): { added: TrackerItem[]; skippe
   const added: TrackerItem[] = []
   const skipped: { name: string; reason: string }[] = []
   const insert = db.prepare(
-    'INSERT INTO tracker (kind, title, year, edition, format, status, issue, notes) VALUES (?, ?, ?, ?, ?, ?, ?, ?) RETURNING *',
+    'INSERT INTO tracker (kind, title, year, edition, format, status, issue, notes, upc) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING *',
   )
   // The duplicate check and the inserts happen under one write lock
   db.exec('BEGIN IMMEDIATE')
@@ -59,7 +61,7 @@ export function addTrackerItems(inputs: unknown): { added: TrackerItem[]; skippe
         skipped.push({ name: displayName(r), reason: onList(dup) })
         continue
       }
-      const item = toItem(insert.get(r.kind, r.title, r.year, r.edition, r.format, r.status, r.issue, r.notes) as unknown as Row)
+      const item = toItem(insert.get(r.kind, r.title, r.year, r.edition, r.format, r.status, r.issue, r.notes, r.upc) as unknown as Row)
       added.push(item)
       known.push(item)
     }
@@ -82,10 +84,10 @@ export function updateTrackerItem(id: unknown, changes: unknown): TrackerItem {
   if (dup) throw new Error(`${onList(dup)}.`)
   const row = stateDb()
     .prepare(
-      `UPDATE tracker SET kind = ?, title = ?, year = ?, edition = ?, format = ?, status = ?, issue = ?, notes = ?, updated_at = ${NOW}
+      `UPDATE tracker SET kind = ?, title = ?, year = ?, edition = ?, format = ?, status = ?, issue = ?, notes = ?, upc = ?, updated_at = ${NOW}
        WHERE id = ? RETURNING *`,
     )
-    .get(next.kind, next.title, next.year, next.edition, next.format, next.status, next.issue, next.notes, current.id) as unknown as Row | undefined
+    .get(next.kind, next.title, next.year, next.edition, next.format, next.status, next.issue, next.notes, next.upc, current.id) as unknown as Row | undefined
   if (!row) throw new Error('That title is no longer on the list (it may have been deleted in another tab).')
   return toItem(row)
 }
@@ -94,4 +96,22 @@ export function updateTrackerItem(id: unknown, changes: unknown): TrackerItem {
 export function deleteTrackerItem(id: unknown): { deleted: boolean } {
   const { changes } = stateDb().prepare('DELETE FROM tracker WHERE id = ?').run(itemId(id))
   return { deleted: Number(changes) > 0 }
+}
+
+/**
+ * Add the disc with this barcode, as scanned on the Tracker page: look it up in TheDiscDB and add each title
+ * it finds with `status`. Nothing is looked up when a row already has the barcode. Throws for an invalid
+ * barcode or status, and when TheDiscDB can't be reached.
+ */
+export async function addByBarcode(rawCode: unknown, rawStatus: unknown): Promise<ScanResult> {
+  const code = cleanBarcode(rawCode)
+  const status = rawStatus ?? 'to_rip'
+  if (!(SCAN_STATUSES as readonly unknown[]).includes(status)) throw new Error(`Unknown status: ${JSON.stringify(status)}`)
+  const onList = listTracker().filter((i) => i.upc && barcodeKey(i.upc) === barcodeKey(code))
+  if (onList.length) return { code, state: 'on_list', items: onList }
+  const rows = rowsForBarcode(code, await findByBarcode(code))
+  if (!rows.length) return { code, state: 'not_found' }
+  const { added, skipped } = addTrackerItems(rows.map(({ release: _r, ...row }) => ({ ...row, status: status as ScanStatus, upc: code })))
+  const release = [...new Set(rows.map((r) => r.release).filter(Boolean))].join(', ')
+  return { code, state: 'added', release, added, skipped }
 }

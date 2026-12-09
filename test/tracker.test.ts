@@ -24,6 +24,7 @@ const item = (over: Partial<TrackerItem> = {}): TrackerItem => ({
   status: 'to_rip',
   issue: '',
   notes: '',
+  upc: '',
   createdAt: '2026-12-01T10:00:00.000Z',
   updatedAt: '2026-12-01T10:00:00.000Z',
   ...over,
@@ -40,7 +41,16 @@ describe('cleanTrackerInput', () => {
       status: 'to_rip',
       issue: '',
       notes: '',
+      upc: '',
     })
+  })
+
+  it('keeps a valid barcode and rejects one with a wrong check digit', () => {
+    expect(cleanTrackerInput({ title: 'Heat', upc: ' 786936889246 ' }).upc).toBe('786936889246')
+    expect(cleanTrackerInput({ title: 'Heat', upc: '' }).upc).toBe('')
+    expect(cleanTrackerInput({ title: 'Heat', upc: null }).upc).toBe('')
+    expect(() => cleanTrackerInput({ title: 'Heat', upc: '786936889247' })).toThrow("isn't a valid barcode")
+    expect(() => cleanTrackerInput({ title: 'Heat', upc: 786936889246 })).toThrow('Barcode must be text.')
   })
 
   it('keeps line breaks in notes but not in other fields', () => {
@@ -99,7 +109,7 @@ describe('cleanTrackerInput', () => {
 
   it('ignores fields it does not know', () => {
     const r = cleanTrackerInput({ title: 'Heat', id: 99, createdAt: 'x', status: 'done', evil: '<script>' })
-    expect(Object.keys(r).sort()).toEqual(['edition', 'format', 'issue', 'kind', 'notes', 'status', 'title', 'year'])
+    expect(Object.keys(r).sort()).toEqual(['edition', 'format', 'issue', 'kind', 'notes', 'status', 'title', 'upc', 'year'])
   })
 })
 
@@ -324,13 +334,13 @@ describe('libraryLookup', () => {
 describe('trackerCsv', () => {
   it('writes a header and one row per title with readable labels', () => {
     const csv = trackerCsv([
-      item({ title: 'The Polar Express', year: '2004', status: 'attention', issue: 'Bonus features not detected', format: 'uhd' }),
+      item({ title: 'The Polar Express', year: '2004', status: 'attention', issue: 'Bonus features not detected', format: 'uhd', upc: '786936889246' }),
       item({ kind: 'tv', title: 'The Office', year: '', edition: 'Season 2', format: '', status: 'wanted' }),
     ])
     expect(csv.split('\r\n')).toEqual([
-      'Title,Year,Type,Season or edition,Format,Status,Needs attention,Notes,Added,Last changed',
-      'The Polar Express,2004,Movie,,4K UHD,Needs attention,Bonus features not detected,,2026-12-01T10:00:00.000Z,2026-12-01T10:00:00.000Z',
-      'The Office,,TV,Season 2,,Want to buy,,,2026-12-01T10:00:00.000Z,2026-12-01T10:00:00.000Z',
+      'Title,Year,Type,Season or edition,Format,Status,Needs attention,Notes,Barcode,Added,Last changed',
+      'The Polar Express,2004,Movie,,4K UHD,Needs attention,Bonus features not detected,,786936889246,2026-12-01T10:00:00.000Z,2026-12-01T10:00:00.000Z',
+      'The Office,,TV,Season 2,,Want to buy,,,,2026-12-01T10:00:00.000Z,2026-12-01T10:00:00.000Z',
       '',
     ])
   })
@@ -349,6 +359,6 @@ describe('trackerCsv', () => {
   })
 
   it('writes just the header for an empty list', () => {
-    expect(trackerCsv([])).toBe('Title,Year,Type,Season or edition,Format,Status,Needs attention,Notes,Added,Last changed\r\n')
+    expect(trackerCsv([])).toBe('Title,Year,Type,Season or edition,Format,Status,Needs attention,Notes,Barcode,Added,Last changed\r\n')
   })
 })

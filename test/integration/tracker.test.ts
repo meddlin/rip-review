@@ -3,19 +3,23 @@
 import { rm } from 'node:fs/promises'
 import path from 'node:path'
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
+import type { ScanResult } from '../../src/lib/barcode'
 import type { LibraryIndex, TrackerItem } from '../../src/lib/tracker'
+import { startFakeDiscDb, UNKNOWN_BARCODE } from '../fake-discdb'
 import { makeFiles, useTempDir } from '../helpers'
 import { startApp, type App } from './app'
 
 type AddResult = { added: TrackerItem[]; skipped: { name: string; reason: string }[] }
 
 let app: App
+let discDb: Awaited<ReturnType<typeof startFakeDiscDb>>
 
 const list = () => app.call<TrackerItem[]>('getTracker', undefined, { method: 'GET' })
 const add = (...items: Record<string, unknown>[]) => app.call<AddResult>('addToTracker', { items })
 const update = (id: unknown, changes: Record<string, unknown>) => app.call<TrackerItem>('updateTrackerItem', { id, changes })
 const remove = (id: unknown) => app.call<{ deleted: boolean }>('deleteTrackerItem', { id })
 const libraryIndex = () => app.call<LibraryIndex>('getTrackerLibrary', undefined, { method: 'GET' })
+const scan = (code: unknown, status: unknown = 'to_rip') => app.call<ScanResult>('scanBarcode', { code, status })
 const summary = async () => (await list()).map((i) => [i.title, i.status, i.issue])
 
 /** The rows the Tracker page rendered, as [status, title], in order. */
@@ -26,12 +30,15 @@ const text = (html: string) => html.replace(/<!-- -->/g, '')
 // One app for most tests (starting one takes a moment); each test starts signed in with an empty list.
 describe('with the app running', () => {
   beforeAll(async () => {
-    app = await startApp()
+    discDb = await startFakeDiscDb()
+    app = await startApp({ discDbUrl: discDb.url })
   }, 30_000)
   afterAll(async () => {
     await app?.stop()
+    await discDb?.stop()
   })
   beforeEach(async () => {
+    discDb.state.failing = false
     app.forgetSession()
     expect(await app.signIn()).toBe(true)
     for (const i of await list()) await remove(i.id)
@@ -52,6 +59,7 @@ describe('with the app running', () => {
       await expect(update(1, { status: 'done' })).rejects.toThrow('Not signed in')
       await expect(remove(1)).rejects.toThrow('Not signed in')
       await expect(libraryIndex()).rejects.toThrow('Not signed in')
+      await expect(scan('786936889246')).rejects.toThrow('Not signed in')
       await app.signIn()
       expect(await list()).toEqual([])
     })
@@ -125,6 +133,10 @@ describe('with the app running', () => {
     })
 
     it('turns away invalid input with a message, and changes nothing', async () => {
+      await expect(scan('786936889247')).rejects.toThrow("786936889247 isn't a valid barcode")
+      await expect(scan('Heat')).rejects.toThrow('A barcode is only digits')
+      await expect(scan('786936889246', 'attention')).rejects.toThrow('Unknown status: "attention"')
+      await expect(add({ title: 'Heat', upc: '12345' })).rejects.toThrow('A disc barcode has 12 or 13 digits (got 5).')
       const [heat] = (await add({ title: 'Heat', year: '1995' })).added
       await expect(add({ title: '   ' })).rejects.toThrow('Title is required.')
       await expect(add({ title: 'Heat 2', year: '95' })).rejects.toThrow('Year should be four digits')
@@ -143,6 +155,41 @@ describe('with the app running', () => {
       expect(await remove(heat.id)).toEqual({ deleted: true })
       expect(await remove(heat.id)).toEqual({ deleted: false })
       expect(await list()).toEqual([up])
+    })
+  })
+
+  describe('scanning barcodes', () => {
+    it('adds a scanned disc with what TheDiscDB knows about it, and keeps the barcode', async () => {
+      const r = await scan('786936889246', 'wanted')
+      expect(r).toMatchObject({ state: 'added', release: 'Ultimate Collector’s Edition 4K', skipped: [] })
+      expect((await list()).map((i) => [i.title, i.year, i.kind, i.format, i.status, i.upc])).toEqual([['Heat', '1995', 'movie', 'uhd', 'wanted', '786936889246']])
+
+      const tv = await scan('024543636960')
+      expect(tv.state === 'added' && tv.added.map((i) => [i.title, i.kind, i.edition, i.format])).toEqual([['24', 'tv', 'Season 1', 'dvd']])
+    })
+
+    it('knows a disc scanned before, however the barcode is written, without asking TheDiscDB', async () => {
+      await scan('786936889246')
+      const asked = discDb.state.requests
+      expect(await scan('0786936889246')).toMatchObject({ state: 'on_list', items: [{ title: 'Heat' }] })
+      expect(discDb.state.requests).toBe(asked)
+      expect(await list()).toHaveLength(1)
+    })
+
+    it('reports a barcode TheDiscDB does not know; the title typed for it is kept with the barcode', async () => {
+      expect(await scan(UNKNOWN_BARCODE)).toEqual({ code: UNKNOWN_BARCODE, state: 'not_found' })
+      expect(await list()).toEqual([])
+      await add({ title: 'Some Indie Film', year: '2019', upc: UNKNOWN_BARCODE })
+      expect(await scan(UNKNOWN_BARCODE)).toMatchObject({ state: 'on_list', items: [{ title: 'Some Indie Film' }] })
+    })
+
+    it('says when TheDiscDB is down, and adds nothing', async () => {
+      discDb.state.failing = true
+      // A barcode the app hasn't looked up yet (it remembers answers for an hour)
+      await expect(scan('5051892002356')).rejects.toThrow('TheDiscDB error 503')
+      expect(await list()).toEqual([])
+      discDb.state.failing = false
+      expect(await scan('5051892002356')).toMatchObject({ state: 'not_found' })
     })
   })
 

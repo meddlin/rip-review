@@ -1,5 +1,6 @@
 // The ripping tracker: a hand-kept list of discs to buy, rip, and check again.
 // Pure helpers shared by the Tracker page and the server (validation, matching, filters, CSV). No I/O.
+import { optionalBarcode } from './barcode'
 import { findDuplicates, normalizeTitle, parseFolderName, type LibraryEntry } from './media'
 
 /** In the order they're shown: the work left first, finished last. */
@@ -42,11 +43,13 @@ export type TrackerItem = {
   /** What needs attention. Required for status "attention", always empty otherwise. */
   issue: string
   notes: string
+  /** The barcode on the case (UPC or EAN), when the disc was added by scanning it. Empty otherwise. */
+  upc: string
   createdAt: string
   updatedAt: string
 }
 
-export type TrackerInput = Pick<TrackerItem, 'kind' | 'title' | 'year' | 'edition' | 'format' | 'status' | 'issue' | 'notes'>
+export type TrackerInput = Pick<TrackerItem, 'kind' | 'title' | 'year' | 'edition' | 'format' | 'status' | 'issue' | 'notes' | 'upc'>
 
 export const LIMITS = { title: 200, edition: 100, issue: 500, notes: 1000 } as const
 
@@ -86,6 +89,7 @@ export function cleanTrackerInput(raw: unknown): TrackerInput {
     status,
     issue,
     notes: text(r.notes, 'Notes', LIMITS.notes, true),
+    upc: optionalBarcode(r.upc),
   }
 }
 
@@ -152,7 +156,7 @@ export function filterTracker<T extends TrackerItem>(items: T[], filter: Tracker
   const rows = items.filter((i) => {
     if (filter.status !== 'all' && i.status !== filter.status) return false
     if (filter.kind !== 'all' && i.kind !== filter.kind) return false
-    return !q || normalizeTitle([i.title, i.year, i.edition, i.issue, i.notes].join(' ')).includes(q)
+    return !q || normalizeTitle([i.title, i.year, i.edition, i.issue, i.notes, i.upc].join(' ')).includes(q)
   })
   return rows.sort(sort === 'updated' ? byUpdated : byTitle)
 }
@@ -243,7 +247,7 @@ function csvCell(value: string) {
 
 /** The list as CSV (for a spreadsheet app or a backup), with readable labels. */
 export function trackerCsv(items: TrackerItem[]) {
-  const header = ['Title', 'Year', 'Type', 'Season or edition', 'Format', 'Status', 'Needs attention', 'Notes', 'Added', 'Last changed']
+  const header = ['Title', 'Year', 'Type', 'Season or edition', 'Format', 'Status', 'Needs attention', 'Notes', 'Barcode', 'Added', 'Last changed']
   const rows = items.map((i) => [
     i.title,
     i.year,
@@ -253,6 +257,7 @@ export function trackerCsv(items: TrackerItem[]) {
     STATUS_LABEL[i.status],
     i.issue,
     i.notes,
+    i.upc,
     i.createdAt,
     i.updatedAt,
   ])
