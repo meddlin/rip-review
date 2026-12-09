@@ -9,10 +9,11 @@ Web app for reviewing rips from [ARM](https://github.com/automatic-ripping-machi
 
 ## How it's put together
 
-- `src/routes/`: pages (`/` queue, `/video/$id`, `/music/$id`, `/library`, `/tracker`, `/rejected`, `/login`) `/api/thumb` (JPEG frames for thumbnails) and `/api/preview` (a title streamed as a 540p MP4 for watching in the review page).
+- `src/routes/`: pages (`/` queue, `/video/$id`, `/music/$id`, `/library`, `/tracker`, `/rejected`, `/login`) `/api/thumb` (JPEG frames for thumbnails) and `/api/preview` (a title streamed as a 540p MP4 for watching in the review page, or as HLS for Safari, which won't play that stream: `src/server/hls.ts`).
 - `src/server/fns.ts`: every server function the pages call. Each one requires a session (`auth.ts`).
 - `src/server/`: staging scan, NAS library and safe file moves (`library.ts`, including sorting out a library movie folder in place), review ids for staging rips and library folders (`sources.ts`), ARM job list and database (`arm.ts`, `armdb.ts`), TMDb, MusicBrainz, TheDiscDB (`discdb.ts`), beets, background task queue, and the sqlite database (`db.ts`) holding the save history and the ripping tracker (`tracker.ts`).
 - `src/lib/discdb.ts`: matches a rip's titles to a TheDiscDB disc (by length, using MakeMKV's title order to tell same-length titles apart) and turns the match into roles, names, Jellyfin extras folders and episode numbers. Tested against real TheDiscDB data in `test/fixtures/`.
+- `public/`: served as is, without signing in: the web app manifest and icons that let it be added to an iPad or phone home screen and open full screen (see [usage](docs/usage.md#on-an-ipad-or-phone-add-it-to-the-home-screen)). The icons are drawn in `icon.svg`; `node scripts/icons.mjs` renders the PNGs from it. There's no service worker: nothing works without the server, and browsers only run one over HTTPS.
 - `bin/review-rips`: the terminal fallback (Python, stdlib only), copied into the image. Same settings as the app.
 - `deploy/`: compose file, settings template and beets config for running it.
 - `host/`: `setup.sh` and the Ansible playbook it runs to prepare a VM (roles `base`, `nas`, `docker`, `arm`, `rip_review`).
