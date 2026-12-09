@@ -24,12 +24,31 @@ Screenshots of every page: [`screenshots/`](screenshots/). Setup: [deploy.md](de
   Each title shows what TheDiscDB said about it. A menu lists other close matches (another edition or disc) with **Apply** and **Clear**. Titles TheDiscDB doesn't name (often logos or menus) keep ARM's file name; type a name if you want one. If your edition isn't catalogued, everything works as before, and you can add the disc at thediscdb.com.
 - **Identify it:** search TMDb and click the right result. This fills in the title, year and TMDb id (the folder gets `[tmdbid-…]` so Jellyfin matches it exactly). Or type the title and year yourself.
 - **Check each title** using its three thumbnails, length and size, and say what it is. Click a thumbnail to see it larger, or **▶** to watch the title in the page (**Play from here** in the larger view starts at that frame). The player picks any point with its bar, the jump buttons or ← / → (shift for a minute), and lists the title's audio tracks, so a second copy of the main feature can be told apart from one with a commentary. It streams a 540p copy made as you watch (HDR shown tone-mapped), so the original's quality isn't what you see. Then say what it is: main feature, bonus feature (with the Jellyfin folder: `featurettes/`, `deleted scenes/`, `trailers/`…), episode, "play all", or not wanted. The **Name** column sets a bonus feature's file name (Jellyfin shows it as the title) or an episode's name.
+- **Still not sure which title is which?** Look at the disc's own menu in the [disc viewer](#the-discs-own-menu-disc-viewer) and match lengths. Hover a length to see the exact time.
 - **TV:** pick the season. Without a TheDiscDB match, numbering continues from what's already on the NAS and episode names come from TMDb. Type an episode number directly, or use ↑/↓ to swap neighbours.
 - **Duplicates:** if the movie is already on the NAS, saving is blocked until you choose: reject the rip, give it a **version label** (e.g. `4K`; it's saved next to the existing copy as `Heat (1995) - 4K.mkv` and Jellyfin offers both), or confirm it's a different movie with the same title.
 - **Will be saved as** shows every file's destination before anything is copied.
 - **Reject** moves the rip to the Rejected page; nothing is deleted.
 
 ARM keeps every title of at least its `MINLENGTH` (about 2 minutes is a good value), so bonus features reach the review. ARM's own default of 10 minutes skips most trailers, featurettes and deleted scenes.
+
+### The disc's own menu (disc viewer)
+
+When the thumbnails and TheDiscDB don't settle it, the disc's own menu does: its "Deleted Scenes" or "Making Of" entry plays one particular title. The disc viewer (the **Disc** link at the top, if you run it; see [deploy.md](deploy.md#disc-viewer-optional)) is VLC in a browser tab, showing the disc in the VM's drive with its menus.
+
+1. **Stop ARM ripping it again.** In ARM, open **Settings → Drives**, edit the drive and set **Drive Mode** to **Manual**. ARM then only reads the disc's title list and waits for you to choose titles. Choose none: after 30 minutes it gives up and ejects the disc. Set it back to **Auto** when you're done. (Or stop ARM for the time being: `sudo docker stop arm-rippers`, and `sudo docker start arm-rippers` afterwards.)
+2. **Insert the disc** and open the disc viewer. Within a few seconds VLC starts the disc at its menu. Sound starts muted: open the viewer's side panel (the small tab on the left edge) and turn up **Audio**.
+3. **Pick a menu item** (click it, or use the arrow keys and Enter) and note how long it is: the right-hand time under the picture, or **Playback → Title** for which title it is. Then find the file of that length on the review page (hover a length for the exact time). Don't go by title numbers: MakeMKV numbers titles differently from the disc, and skips the short ones.
+
+To start over, close VLC (**Media → Quit** or Ctrl+Q): it opens again, back at the menu.
+
+What works:
+
+- **DVDs:** menus work.
+- **Blu-rays:** VLC needs a keys file to read the disc (see [deploy.md](deploy.md#disc-viewer-optional)). With one, it shows the menu if libbluray can run it; most Blu-ray menus are Java programs, and some don't load or hang. If there's no menu, VLC plays the disc's titles directly: **Playback → Title** lists them with their lengths.
+- **4K UHD:** not supported in practice (newer encryption, and 4K is too slow to decode in the VM). The bonus features are usually on the Blu-ray in the same box; for anything on the 4K disc itself, use another player (a PS5, say) and match the running time it shows.
+
+The picture is streamed to the browser, so it's choppy; it's for finding your way around the menu, not for watching. To watch a ripped file, use **▶** on the review page.
 
 **Fixing titles before ripping (optional):** ARM can wait after identifying a movie disc (its manual-wait setting). During that time you can correct the title in the ARM web UI, which saves an edit later.
 

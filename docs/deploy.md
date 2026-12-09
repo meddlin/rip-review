@@ -6,11 +6,11 @@ rip-review runs as one Docker container on the same host as [ARM](https://github
 
 | File | What it is |
 |---|---|
-| `compose.yaml` | The `rip-review` service, plus an optional `picard` service (profile `picard`) |
+| `compose.yaml` | The `rip-review` service, plus the optional `picard` (profile `picard`) and `disc-viewer` (profile `disc-viewer`) services |
 | `.env.example` | Every setting, with its default. Copy to `.env` |
 | `beets/config.yaml` | beets config: FLAC library on the NAS, MP3 copy for Navidrome, naming, cover art |
 
-The image is `ghcr.io/meddlin/rip-review` (public). It contains the app, beets, ffmpeg, rsync, Chromaprint and the `review-rips` terminal command, so the host needs none of them.
+The image is `ghcr.io/meddlin/rip-review` (public); the optional disc viewer is `ghcr.io/meddlin/rip-review-disc-viewer`, built from [`disc-viewer/`](../disc-viewer/). It contains the app, beets, ffmpeg, rsync, Chromaprint and the `review-rips` terminal command, so the host needs none of them.
 
 ## What the host needs
 
@@ -93,6 +93,23 @@ Open `http://<host>:8090` and sign in with `APP_PASSWORD`. Logs: `sudo docker co
 [MusicBrainz Picard](https://picard.musicbrainz.org/) in the browser helps with albums the search can't settle. To run it, uncomment `COMPOSE_PROFILES=picard` and `PICARD_PUBLIC_PORT=5800` in `.env` (or pass `--profile picard` to every `docker compose` command), then `sudo docker compose up -d`. rip-review then shows **Open in Picard** links.
 
 Once, open `http://<host>:5800`, go to **Options → File naming**, and turn off both **Rename files** and **Move files**. rip-review and beets do the filing; Picard only writes tags. In Picard the music staging folder is `/storage`. Its settings are kept in `PICARD_CONFIG_DIR` (default `/home/arm/picard`).
+
+### Disc viewer (optional)
+
+VLC in the browser, showing the disc in the drive with its menus, to see which menu item plays which ripped title ([how to use it](usage.md#the-discs-own-menu-disc-viewer)). It reads the same drive as ARM. `setup.sh` turns it on when the drive is on the VM (`disc_viewer_enabled` in `settings.yml`).
+
+By hand: add `disc-viewer` to `COMPOSE_PROFILES` in `.env` (`COMPOSE_PROFILES=picard,disc-viewer` with Picard), uncomment `DISC_VIEWER_PUBLIC_PORT=5810`, and check two settings:
+
+- `DISC_DEVICE`: the drive (default `/dev/sr0`, the one ARM uses).
+- `CDROM_GID`: the group ID that may open the drive, from `getent group cdrom` (`cdrom:x:24:`, so `24`, the default on Debian and Ubuntu).
+
+Then `sudo docker compose up -d`. rip-review then shows a **Disc** link. The viewer has no sign-in of its own: anyone on your network can open it, as with Picard.
+
+**DVDs** work as they are (the image includes libdvdcss).
+
+**Blu-rays** need a keys file. VLC (libaacs) can't decrypt a Blu-ray without the disc's key, and keeps the keys in a `KEYDB.cfg` file; community-maintained key databases publish one. Put it at `DISC_VIEWER_CONFIG_DIR/aacs/KEYDB.cfg` (default `/home/arm/disc-viewer/aacs/KEYDB.cfg`), readable by the arm user. It's read each time a disc is opened, so a newer file needs no restart. Whether you may use one depends on where you live, as with libdvdcss and MakeMKV. When a Blu-ray goes in, the viewer's log says what libbluray found (`sudo docker compose logs disc-viewer`): whether the disc uses AACS and the key was found, and whether it has a Java (BD-J) menu.
+
+**4K UHD** isn't supported in practice: see the [user guide](usage.md#the-discs-own-menu-disc-viewer).
 
 ## Update
 

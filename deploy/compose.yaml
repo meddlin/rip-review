@@ -1,7 +1,8 @@
-# rip-review (and optional MusicBrainz Picard). Setup: docs/deploy.md
+# rip-review (and optional MusicBrainz Picard and disc viewer). Setup: docs/deploy.md
 #   cp .env.example .env   # then fill it in
 #   docker compose up -d                     # rip-review only
 #   docker compose --profile picard up -d    # with Picard (or set COMPOSE_PROFILES=picard in .env)
+#   COMPOSE_PROFILES=picard,disc-viewer      # in .env: Picard and the disc viewer
 # Paths are the same inside the containers as on the host, so the beets library database,
 # ARM's database and the app's history all stay valid whichever side reads them.
 name: rip-review
@@ -46,3 +47,22 @@ services:
     volumes:
       - ${PICARD_CONFIG_DIR:-/home/arm/picard}:/config
       - ${MUSIC_STAGING:-/home/arm/music}:/storage   # the music staging folder
+
+  # VLC in the browser, for browsing the menus of the disc in the drive (docs/deploy.md#disc-viewer-optional)
+  disc-viewer:
+    profiles: [disc-viewer]
+    image: ghcr.io/meddlin/rip-review-disc-viewer:${RIP_REVIEW_VERSION:-latest}
+    container_name: disc-viewer
+    restart: unless-stopped
+    ports:
+      - "${DISC_VIEWER_PUBLIC_PORT:-5810}:5800"
+    environment:
+      USER_ID: "1001"
+      GROUP_ID: "1001"
+      SUP_GROUP_IDS: ${CDROM_GID:-24}   # the host's cdrom group, which may open the drive
+      TZ: ${TZ:-Etc/UTC}
+    devices:
+      - ${DISC_DEVICE:-/dev/sr0}:/dev/sr0
+    volumes:
+      # VLC's settings, and the Blu-ray keys file: aacs/KEYDB.cfg
+      - ${DISC_VIEWER_CONFIG_DIR:-/home/arm/disc-viewer}:/config

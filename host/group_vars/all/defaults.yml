@@ -14,6 +14,7 @@ app_password: ""
 tmdb_api_key: ""
 musicbrainz_contact: ""
 picard_enabled: true
+disc_viewer_enabled: true
 arm_drives: [/dev/sr0]
 arm_metadata_provider: tmdb
 omdb_api_key: ""
@@ -60,3 +61,4 @@ arm_manual_wait_time: 60       # seconds
 rip_review_dir: /opt/rip-review
 rip_review_port: 8090
 picard_port: 5800
+disc_viewer_port: 5810

@@ -34,6 +34,10 @@ tmdb_api_key: ""
 musicbrainz_contact: ""
 # MusicBrainz Picard in the browser (port 5800), for hard-to-match albums.
 picard_enabled: true
+# VLC in the browser (port 5810) showing the disc in the drive with its menus, to see which menu
+# item is which ripped title. Runs only if the drive (first of arm_drives) is on the VM.
+# Blu-rays also need a keys file: see docs/deploy.md#disc-viewer-optional
+disc_viewer_enabled: true
 
 # --- ARM ------------------------------------------------------------------------------------
 # Optical drives to give ARM. On the VM, `lsscsi -g` lists them (the /dev/sr* column).

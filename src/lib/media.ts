@@ -118,6 +118,14 @@ export function formatLength(seconds: number | null | undefined) {
   return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`
 }
 
+/** Exact length as a player shows it ("1:32:07", "4:05"), for matching a file to a menu item. */
+export function formatClock(seconds: number | null | undefined) {
+  if (seconds === null || seconds === undefined || !Number.isFinite(seconds)) return ''
+  const s = Math.round(seconds)
+  const mmss = `${String(Math.floor((s % 3600) / 60)).padStart(s >= 3600 ? 2 : 1, '0')}:${String(s % 60).padStart(2, '0')}`
+  return s >= 3600 ? `${Math.floor(s / 3600)}:${mmss}` : mmss
+}
+
 /** A folder that changed this recently counts as being written, even before two samples give a rate. */
 export const WRITING_QUIET_MS = 15_000
 

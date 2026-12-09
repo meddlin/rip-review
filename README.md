@@ -15,6 +15,7 @@ Web app for reviewing rips from [ARM](https://github.com/automatic-ripping-machi
 - `src/lib/discdb.ts`: matches a rip's titles to a TheDiscDB disc (by length, using MakeMKV's title order to tell same-length titles apart) and turns the match into roles, names, Jellyfin extras folders and episode numbers. Tested against real TheDiscDB data in `test/fixtures/`.
 - `bin/review-rips`: the terminal fallback (Python, stdlib only), copied into the image. Same settings as the app.
 - `deploy/`: compose file, settings template and beets config for running it.
+- `disc-viewer/`: the optional disc viewer image (VLC in the browser through noVNC, on [jlesage/baseimage-gui](https://github.com/jlesage/docker-baseimage-gui)), for browsing a DVD's or Blu-ray's menus in the drive. `disc-watcher` opens a disc in VLC, with its menus, as soon as it's inserted.
 - `host/`: `setup.sh` and the Ansible playbook it runs to prepare a VM (roles `base`, `nas`, `docker`, `arm`, `rip_review`).
 - `src/lib/`: pure naming and planning logic shared by the browser and server (`media.ts`, `plan.ts`), the tracker's validation, matching, filters and CSV (`tracker.ts`), and disc barcodes (`barcode.ts`: check digits, and TheDiscDB releases turned into tracker rows). Unit-tested in `test/`. `barcode-reader.ts` reads barcodes from the camera in the browser with [zxing-wasm](https://github.com/Sec-ant/zxing-wasm); it and its `.wasm` load only when Scan barcodes is opened, and are served by the app.
 - `test/`: unit tests (vitest). `test/server/` covers the server modules against temporary folders and real sqlite, with `fetch`, the `config` module and the external programs (`ffprobe`, `ffmpeg`, `rsync`, `findmnt`, `beet`) mocked, so the tests need none of them installed.
@@ -51,17 +52,18 @@ Settings are environment variables, all listed in [`deploy/.env.example`](deploy
 
 ## Release
 
-GitHub Actions ([`.github/workflows/build.yml`](.github/workflows/build.yml)) runs seven checks on every push and pull request:
+GitHub Actions ([`.github/workflows/build.yml`](.github/workflows/build.yml)) runs eight checks on every push and pull request:
 
 - `Unit tests`: `npm test`
 - `Integration tests`: `npm run test:integration`
 - `Browser tests`: `npm run test:e2e` (screenshots and traces of failed tests are saved as the `playwright-results` artifact)
 - `Build and type check`: the build (which generates the route tree) and `tsc`
 - `image`: builds the Docker image, checks that beets, ffmpeg, fpcalc, rsync and findmnt run in it, and starts the app to make sure it serves the login page
+- `Disc viewer image`: builds `disc-viewer/`, checks that VLC has DVD and Blu-ray menu support (libdvdnav, libdvdcss, libbluray with Java, libaacs), and starts it to make sure VLC runs and the page loads
 - `Actions pinned to commit SHAs`: fails if a workflow uses an action by a tag or branch (see below)
 - `Host setup script and playbook`: `shellcheck` on `host/setup.sh` and `ansible-lint` on the `host/` playbook
 
-Pull requests stop there; nothing is published. When all seven pass on a push to `main` or a version tag, the workflow publishes the image to `ghcr.io/meddlin/rip-review`:
+Pull requests stop there; nothing is published. When all eight pass on a push to `main` or a version tag, the workflow publishes the image to `ghcr.io/meddlin/rip-review` (and the disc viewer to `ghcr.io/meddlin/rip-review-disc-viewer`, with the same tags):
 
 - every push to `main`: tags `latest` and the commit SHA
 - a version tag (`git tag v0.2.0 && git push --tags`): tags `0.2.0` and the commit SHA
