@@ -1,0 +1,146 @@
+<!doctype html>
+<!-- The README banner. Drawn here in HTML at 1280×640 and rendered to PNG by scripts/banner.mjs, in the light
+     and dark theme (same colours as src/styles.css) plus a full-bleed social preview. The disc is public/icon.svg's. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>rip-review banner</title>
+<style>
+  :root {
+    --bg: #f6f7f9;
+    --panel: #ffffff;
+    --text: #1c1f24;
+    --muted: #646b76;
+    --border: #dde1e7;
+    --accent: #2f6fde;
+    --accent-soft: #e8f0fd;
+    --ok: #1d7a3d;
+    --disc-ring: #d6e2f8;
+    --glow: rgba(47, 111, 222, 0.10);
+    --frame: #dde1e7;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #15171b;
+      --panel: #1e2126;
+      --text: #e6e8eb;
+      --muted: #9aa1ab;
+      --border: #2f343b;
+      --accent: #5b8ff0;
+      --accent-soft: #1b2538;
+      --ok: #3fae67;
+      --disc-ring: #c9d6ee;
+      --glow: rgba(91, 143, 240, 0.16);
+      --frame: #2f343b;
+    }
+    .disc { filter: brightness(0.9); }
+  }
+  * { box-sizing: border-box; margin: 0; }
+  html, body { background: transparent; }
+  body { font-family: system-ui, -apple-system, 'Segoe UI', sans-serif; color: var(--text); }
+
+  .canvas {
+    position: relative; width: 1280px; height: 640px; overflow: hidden;
+    background:
+      radial-gradient(circle at 1060px 194px, var(--glow), transparent 360px),
+      var(--bg);
+    border: 1px solid var(--frame); border-radius: 18px;
+  }
+  .full-bleed .canvas { border: 0; border-radius: 0; }
+
+  /* Heading */
+  .head { position: absolute; left: 72px; top: 76px; width: 760px; }
+  .eyebrow {
+    display: inline-flex; align-items: center; gap: 10px;
+    font-size: 17px; font-weight: 600; letter-spacing: 0.02em; color: var(--accent);
+    padding: 7px 14px; border-radius: 999px; background: var(--accent-soft);
+  }
+  .eyebrow .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--accent); }
+  h1 { margin-top: 22px; font-size: 92px; line-height: 1; font-weight: 800; letter-spacing: -0.035em; }
+  .tagline { margin-top: 20px; font-size: 32px; line-height: 1.25; font-weight: 600; letter-spacing: -0.01em; }
+  .sub { margin-top: 12px; font-size: 21px; line-height: 1.45; color: var(--muted); max-width: 700px; }
+
+  /* The disc, after public/icon.svg (r 138 → 150) */
+  .disc {
+    position: absolute; left: 910px; top: 34px; width: 300px; height: 300px; border-radius: 50%;
+    background:
+      conic-gradient(from 200deg, #ffffff, #eef2fb 12%, #f6ecf6 24%, #ffffff 34%, #eaf5ef 46%, #fdf7e6 58%,
+                     #ffffff 68%, #eaf0fc 80%, #f3ebfb 90%, #ffffff);
+    box-shadow: 0 18px 50px rgba(15, 25, 45, 0.18), 0 2px 6px rgba(15, 25, 45, 0.10);
+  }
+  .disc .ring { position: absolute; inset: 46px; border-radius: 50%; border: 11px solid var(--disc-ring); opacity: 0.9; }
+  .disc .hub { position: absolute; left: 106px; top: 106px; width: 88px; height: 88px; border-radius: 50%; background: #2f6fde; }
+  .disc .hole { position: absolute; left: 135px; top: 135px; width: 30px; height: 30px; border-radius: 50%; background: var(--bg); }
+  .badge {
+    position: absolute; left: 1060px; top: 234px; width: 156px; height: 156px; border-radius: 50%;
+    background: var(--ok); border: 15px solid var(--bg);
+    display: grid; place-items: center;
+  }
+
+  /* Pipeline */
+  .flow { position: absolute; left: 72px; right: 72px; bottom: 56px; display: flex; align-items: stretch; }
+  .step {
+    flex: 0 0 244px; background: var(--panel); border: 1px solid var(--border); border-radius: 14px;
+    padding: 20px 20px 22px; display: flex; flex-direction: column; gap: 8px;
+  }
+  .step .icon {
+    width: 44px; height: 44px; border-radius: 11px; display: grid; place-items: center;
+    background: var(--accent-soft); color: var(--accent); margin-bottom: 6px;
+  }
+  .step .t { font-size: 21px; font-weight: 700; letter-spacing: -0.01em; }
+  .step .d { font-size: 15.5px; line-height: 1.4; color: var(--muted); }
+  .step.me { border: 2px solid var(--accent); background: var(--accent-soft); padding: 19px 19px 21px; }
+  .step.me .icon { background: var(--accent); color: #fff; }
+  .arrow { flex: 1; display: grid; place-items: center; color: var(--muted); opacity: 0.8; }
+</style>
+</head>
+<body>
+<div class="canvas">
+  <div class="head">
+    <span class="eyebrow"><span class="dot"></span>For Automatic Ripping Machine</span>
+    <h1>rip-review</h1>
+    <p class="tagline">Review every rip before it lands on the NAS.</p>
+    <p class="sub">Name it, sort the feature from the extras and episodes, and file it for Jellyfin. Movies, TV and music.</p>
+  </div>
+
+  <div class="disc"><div class="ring"></div><div class="hub"></div><div class="hole"></div></div>
+  <div class="badge">
+    <svg width="78" height="78" viewBox="0 0 78 78" fill="none" stroke="#fff" stroke-width="11" stroke-linecap="round" stroke-linejoin="round"><path d="M14 40 l17 18 l33 -36"/></svg>
+  </div>
+
+  <div class="flow">
+    <div class="step">
+      <div class="icon">
+        <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="10"/><circle cx="12" cy="12" r="2.5"/><path d="M12 5.5a6.5 6.5 0 0 1 6.5 6.5"/></svg>
+      </div>
+      <div class="t">Disc goes in</div>
+      <div class="d">DVD, Blu-ray or music CD, in ARM's drive</div>
+    </div>
+    <div class="arrow"><svg width="30" height="20" viewBox="0 0 30 20" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M2 10h24M19 3l7 7-7 7"/></svg></div>
+    <div class="step">
+      <div class="icon">
+        <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2.5" y="6" width="19" height="12" rx="2.5"/><path d="M6 12h8"/><circle cx="17.5" cy="12" r="1" fill="currentColor"/></svg>
+      </div>
+      <div class="t">ARM rips it</div>
+      <div class="d">Into staging, still unnamed and unsorted</div>
+    </div>
+    <div class="arrow"><svg width="30" height="20" viewBox="0 0 30 20" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M2 10h24M19 3l7 7-7 7"/></svg></div>
+    <div class="step me">
+      <div class="icon">
+        <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6l2 2 3.5-3.5M3 13l2 2 3.5-3.5M12 6.5h9M12 13.5h9M4 20h17"/></svg>
+      </div>
+      <div class="t">You review it</div>
+      <div class="d">Matched on TheDiscDB, TMDb and MusicBrainz</div>
+    </div>
+    <div class="arrow"><svg width="30" height="20" viewBox="0 0 30 20" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M2 10h24M19 3l7 7-7 7"/></svg></div>
+    <div class="step">
+      <div class="icon">
+        <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3.5" width="18" height="7" rx="1.8"/><rect x="3" y="13.5" width="18" height="7" rx="1.8"/><path d="M7 7h.01M7 17h.01"/></svg>
+      </div>
+      <div class="t">Filed on the NAS</div>
+      <div class="d">Movies, TV and Music folders, ready for Jellyfin</div>
+    </div>
+  </div>
+</div>
+</body>
+</html>
