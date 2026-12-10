@@ -1,3 +1,8 @@
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/banner/banner-dark.png">
+  <img alt="rip-review: review every rip from Automatic Ripping Machine before it lands on the NAS. A disc goes in, ARM rips it, you review it, and it's filed on the NAS for Jellyfin." src="docs/banner/banner-light.png">
+</picture>
+
 # rip-review
 
 Web app for reviewing rips from [ARM](https://github.com/automatic-ripping-machine/automatic-ripping-machine) (Automatic Ripping Machine) before they are saved to the NAS: movies, TV and music, plus fixing what's already there. Built with [TanStack Start](https://tanstack.com/start) (React, TypeScript). It runs as a Docker container next to ARM; the image also has beets (music tagging and filing), ffmpeg and the `review-rips` terminal command.
@@ -85,6 +90,8 @@ To pin a version or roll back, see [Update](docs/deploy.md#update) in the deploy
 beets does the music filing. The app always passes the release the user picked (`beet import -S <mbid>` with a small config overlay), so beets never prompts.
 
 Screenshots of every page: [`docs/screenshots/`](docs/screenshots/).
+
+The banner at the top is drawn in [`docs/banner/banner.html`](docs/banner/banner.html); `node scripts/banner.mjs` renders its light and dark PNGs, and `social-preview.png` for the repository's social preview.
 
 ## Develop
 
