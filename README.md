@@ -3,16 +3,76 @@
 Web app for reviewing rips from [ARM](https://github.com/automatic-ripping-machine/automatic-ripping-machine) (Automatic Ripping Machine) before they are saved to the NAS: movies, TV and music, plus fixing what's already there. Built with [TanStack Start](https://tanstack.com/start) (React, TypeScript). It runs as a Docker container next to ARM; the image also has beets (music tagging and filing), ffmpeg and the `review-rips` terminal command.
 
 - **Set up a VM:** `cd host && ./setup.sh` installs everything on a fresh Debian/Ubuntu VM over SSH (arm user, NAS mounts, Docker, ARM, rip-review) and tells you what to fill in first.
+- **Update the VM** after new code is merged: [below](#update-the-vm).
 - **Deploy:** [`docs/deploy.md`](docs/deploy.md): `setup.sh`, what the host needs, `deploy/compose.yaml`, settings, updates, Komodo.
 - **Use:** [`docs/usage.md`](docs/usage.md): reviewing movies, TV and music, the library, the terminal command, troubleshooting.
 - [What was tested](docs/testing.md).
 
+## Update the VM
+
+For a VM set up with `host/setup.sh`. Run these steps on your own computer, not on the VM: `/opt/rip-review` on the VM is a copy of `deploy/` made by the playbook, not a git checkout, so there's nothing there to `git pull`.
+
+1. **Wait for the image.** Each merge to `main` publishes a new `latest` image once the `build-and-push` workflow passes (a few minutes). Check it has finished:
+
+   ```bash
+   gh run list --branch main --workflow build.yml --limit 1
+   ```
+
+2. **Update the checkout that holds your `host/inventory.ini` and `host/settings.yml`.** Both files are git-ignored, so pulling keeps them. The playbook copies `deploy/` from this checkout to the VM, so it must be on an up-to-date `main`, not an older branch:
+
+   ```bash
+   git checkout main && git pull
+   ```
+
+3. **See what would change, then apply it:**
+
+   ```bash
+   cd host && ./setup.sh --check --diff
+   ```
+
+   ```bash
+   cd host && ./setup.sh
+   ```
+
+   It asks for your sudo password on the VM (and the vault password, if `settings.yml` is encrypted). Re-running is safe: it only changes what differs. It updates the VM's own setup (NAS mounts and `/etc/fstab`, the NAS watchdog, ARM's settings), copies `deploy/` to `/opt/rip-review`, writes your settings into `.env`, and, with `rip_review_version: latest`, pulls the newest image and restarts rip-review.
+
+4. **Check it on the VM** (`ssh` in):
+
+   ```bash
+   cd /opt/rip-review && sudo docker compose ps
+   ```
+
+   ```bash
+   sudo docker inspect rip-review --format '{{index .Config.Labels "org.opencontainers.image.revision"}}'
+   ```
+
+   The second command prints the commit the running image was built from; it should match `git rev-parse origin/main`. Then open `http://<vm>:8090`.
+
+### Quicker: only the app changed
+
+If the new commits don't touch `deploy/` or `host/`, the VM's setup is already right and only the image is new. Compare what's running (the commit from step 4) with `main`:
+
+```bash
+git fetch && git diff --stat <running-commit> origin/main -- deploy host
+```
+
+If that prints nothing, pulling the image on the VM is enough:
+
+```bash
+ssh <you>@<vm> 'cd /opt/rip-review && sudo docker compose pull && sudo docker compose up -d'
+```
+
+If it lists any files, run `./setup.sh` as above: a change to `host/` (mount options, the watchdog, ARM's settings) or to `deploy/` (compose file, beets config, a new setting) only reaches the VM through the playbook. When unsure, run `./setup.sh`; it does everything the quick way does.
+
+To pin a version or roll back, see [Update](docs/deploy.md#update) in the deploy guide.
+
 ## How it's put together
 
-- `src/routes/`: pages (`/` queue, `/video/$id`, `/music/$id`, `/library`, `/tracker`, `/rejected`, `/login`) `/api/thumb` (JPEG frames for thumbnails) and `/api/preview` (a title streamed as a 540p MP4 for watching in the review page).
+- `src/routes/`: pages (`/` queue, `/video/$id`, `/music/$id`, `/library`, `/tracker`, `/rejected`, `/login`) `/api/thumb` (JPEG frames for thumbnails) and `/api/preview` (a title streamed as a 540p MP4 for watching in the review page, or as HLS for Safari, which won't play that stream: `src/server/hls.ts`).
 - `src/server/fns.ts`: every server function the pages call. Each one requires a session (`auth.ts`).
 - `src/server/`: staging scan, NAS library and safe file moves (`library.ts`, including sorting out a library movie folder in place), review ids for staging rips and library folders (`sources.ts`), ARM job list and database (`arm.ts`, `armdb.ts`), TMDb, MusicBrainz, TheDiscDB (`discdb.ts`), beets, background task queue, and the sqlite database (`db.ts`) holding the save history and the ripping tracker (`tracker.ts`).
 - `src/lib/discdb.ts`: matches a rip's titles to a TheDiscDB disc (by length, using MakeMKV's title order to tell same-length titles apart) and turns the match into roles, names, Jellyfin extras folders and episode numbers. Tested against real TheDiscDB data in `test/fixtures/`.
+- `public/`: served as is, without signing in: the web app manifest and icons that let it be added to an iPad or phone home screen and open full screen (see [usage](docs/usage.md#on-an-ipad-or-phone-add-it-to-the-home-screen)). The icons are drawn in `icon.svg`; `node scripts/icons.mjs` renders the PNGs from it. There's no service worker: nothing works without the server, and browsers only run one over HTTPS.
 - `bin/review-rips`: the terminal fallback (Python, stdlib only), copied into the image. Same settings as the app.
 - `deploy/`: compose file, settings template and beets config for running it.
 - `disc-viewer/`: the optional disc viewer image (VLC in the browser through noVNC, on [jlesage/baseimage-gui](https://github.com/jlesage/docker-baseimage-gui)), for browsing a DVD's or Blu-ray's menus in the drive. `disc-watcher` opens a disc in VLC, with its menus, as soon as it's inserted.

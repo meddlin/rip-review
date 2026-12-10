@@ -7,8 +7,22 @@ import appCss from '~/styles.css?url'
 
 export const Route = createRootRoute({
   head: () => ({
-    meta: [{ charSet: 'utf-8' }, { name: 'viewport', content: 'width=device-width, initial-scale=1' }, { title: 'rip-review' }],
-    links: [{ rel: 'stylesheet', href: appCss }],
+    meta: [
+      { charSet: 'utf-8' },
+      { name: 'viewport', content: 'width=device-width, initial-scale=1' },
+      { title: 'rip-review' },
+      // Installable as a home screen app (public/manifest.webmanifest). iOS reads the apple-* tags.
+      { name: 'mobile-web-app-capable', content: 'yes' },
+      { name: 'apple-mobile-web-app-capable', content: 'yes' },
+      { name: 'apple-mobile-web-app-title', content: 'Rip Review' },
+      { name: 'apple-mobile-web-app-status-bar-style', content: 'default' },
+    ],
+    links: [
+      { rel: 'stylesheet', href: appCss },
+      { rel: 'manifest', href: '/manifest.webmanifest' },
+      { rel: 'icon', href: '/icon.svg', type: 'image/svg+xml' },
+      { rel: 'apple-touch-icon', href: '/apple-touch-icon.png' },
+    ],
   }),
   beforeLoad: async ({ location }) => {
     const session = await getSessionState()
@@ -72,6 +86,10 @@ function RootDocument({ children }: { children: ReactNode }) {
     <html lang="en">
       <head>
         <HeadContent />
+        {/* Status bar colour of the home screen app, matching the nav bar. Here rather than in head(), which
+            keeps only one meta tag per name. */}
+        <meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)" />
+        <meta name="theme-color" content="#1e2126" media="(prefers-color-scheme: dark)" />
       </head>
       <body>
         {children}

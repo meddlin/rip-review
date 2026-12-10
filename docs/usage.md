@@ -4,6 +4,15 @@ Insert discs as usual; ARM rips each one and ejects it. Then open `http://<host>
 
 Screenshots of every page: [`screenshots/`](screenshots/). Setup: [deploy.md](deploy.md).
 
+## On an iPad or phone: add it to the home screen
+
+rip-review can sit on the home screen like an app, opening full screen without Safari's address bar and tabs. On an iPad or iPhone, open `http://<host>:8090` in Safari, tap **Share**, then **Add to Home Screen** (under **View More** on newer iPadOS), and leave **Open as Web App** on. Android Chrome offers **Add to Home screen** (or **Install app**) in its menu.
+
+- **Signing in:** iOS copies Safari's sign-in when the icon is added. If you weren't signed in, or the 30-day sign-in runs out, the app shows the sign-in page.
+- **No address bar:** there are no back or reload buttons; use the links along the top. **ARM ↗** and **Picard ↗** open in Safari.
+- **Needs the server:** nothing works offline. Every page asks the server for the latest state.
+- **Watching a title (▶)** works as in the browser. **⛶** switches to the iPad's own full screen player, with a bar over the whole title, ±10 s and AirPlay; tap **✕** (or swipe down) to come back.
+
 ## Queue
 
 - **Ripping now:** what ARM is working on. If the disc looks like something you already have (same title on the NAS, or the same disc label saved before), it's flagged with a link to the job in ARM so you can abandon it before it finishes.
@@ -23,7 +32,7 @@ Screenshots of every page: [`screenshots/`](screenshots/). Setup: [deploy.md](de
 
   Each title shows what TheDiscDB said about it. A menu lists other close matches (another edition or disc) with **Apply** and **Clear**. Titles TheDiscDB doesn't name (often logos or menus) keep ARM's file name; type a name if you want one. If your edition isn't catalogued, everything works as before, and you can add the disc at thediscdb.com.
 - **Identify it:** search TMDb and click the right result. This fills in the title, year and TMDb id (the folder gets `[tmdbid-…]` so Jellyfin matches it exactly). Or type the title and year yourself.
-- **Check each title** using its three thumbnails, length and size, and say what it is. Click a thumbnail to see it larger, or **▶** to watch the title in the page (**Play from here** in the larger view starts at that frame). The player picks any point with its bar, the jump buttons or ← / → (shift for a minute), and lists the title's audio tracks, so a second copy of the main feature can be told apart from one with a commentary. It streams a 540p copy made as you watch (HDR shown tone-mapped), so the original's quality isn't what you see. Then say what it is: main feature, bonus feature (with the Jellyfin folder: `featurettes/`, `deleted scenes/`, `trailers/`…), episode, "play all", or not wanted. The **Name** column sets a bonus feature's file name (Jellyfin shows it as the title) or an episode's name.
+- **Check each title** using its three thumbnails, length and size, and say what it is. Click a thumbnail to see it larger, or **▶** to watch the title in the page (**Play from here** in the larger view starts at that frame). The player picks any point with its bar, the jump buttons or ← / → (shift for a minute), and lists the title's audio tracks, so a second copy of the main feature can be told apart from one with a commentary. It streams a 540p copy made as you watch (HDR shown tone-mapped), so the original's quality isn't what you see. Safari (and other browsers that play HLS) gets it in 6-second pieces made as they're needed, so its own controls can seek too; a jump far ahead takes a moment while the server starts there. Then say what it is: main feature, bonus feature (with the Jellyfin folder: `featurettes/`, `deleted scenes/`, `trailers/`…), episode, "play all", or not wanted. The **Name** column sets a bonus feature's file name (Jellyfin shows it as the title) or an episode's name.
 - **Still not sure which title is which?** Look at the disc's own menu in the [disc viewer](#the-discs-own-menu-disc-viewer) and match lengths. Hover a length to see the exact time.
 - **TV:** pick the season. Without a TheDiscDB match, numbering continues from what's already on the NAS and episode names come from TMDb. Type an episode number directly, or use ↑/↓ to swap neighbours.
 - **Duplicates:** if the movie is already on the NAS, saving is blocked until you choose: reject the rip, give it a **version label** (e.g. `4K`; it's saved next to the existing copy as `Heat (1995) - 4K.mkv` and Jellyfin offers both), or confirm it's a different movie with the same title.

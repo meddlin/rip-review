@@ -113,7 +113,9 @@ Then `sudo docker compose up -d`. rip-review then shows a **Disc** link. The vie
 
 ## Update
 
-Set `RIP_REVIEW_VERSION` in `.env` to the tag you want (listed on the [package page](https://github.com/meddlin/rip-review/pkgs/container/rip-review)), then:
+**VM set up with `setup.sh`:** pull `main` in the checkout that holds your `host/` settings and run `./setup.sh` again from your own computer. Step by step, and how to tell when pulling the image is enough: [Update the VM](../README.md#update-the-vm) in the README. Changes to `host/` (mount options, the NAS watchdog, ARM's settings) only reach the VM this way.
+
+**Installed by hand or with Komodo:** set `RIP_REVIEW_VERSION` in `.env` to the tag you want (listed on the [package page](https://github.com/meddlin/rip-review/pkgs/container/rip-review)), then:
 
 ```bash
 cd /opt/rip-review && sudo docker compose pull && sudo docker compose up -d
