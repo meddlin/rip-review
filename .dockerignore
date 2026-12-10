@@ -8,3 +8,4 @@ host
 deploy/.env
 test-results
 playwright-report
+disc-viewer

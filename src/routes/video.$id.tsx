@@ -1,11 +1,12 @@
 import { Fragment, useEffect, useMemo, useRef, useState } from 'react'
 import { createFileRoute, useRouter } from '@tanstack/react-router'
 import { errorText, useAsync, useDebounced } from '~/lib/hooks'
-import { EXTRA_FOLDERS, formatLength, formatSize, type ExtraFolder, type VideoRole } from '~/lib/media'
+import { EXTRA_FOLDERS, formatClock, formatLength, formatSize, type ExtraFolder, type VideoRole } from '~/lib/media'
 import { isConfident, type DiscMatch } from '~/lib/discdb'
 import type { PlanFile } from '~/lib/plan'
 import { VideoPlayer } from '~/components/VideoPlayer'
 import { checkVideoTarget, discdbLookup, getVideoRip, previewVideoSave, rejectRip, saveVideo, tmdbEpisodes, tmdbSearch } from '~/server/fns'
+import { ExternalLink } from './__root'
 
 export const Route = createFileRoute('/video/$id')({
   loader: ({ params }) => getVideoRip({ data: { id: params.id } }),
@@ -496,6 +497,13 @@ function VideoReview() {
 
       <section className="panel">
         <h3 style={{ marginTop: 0 }}>Titles on the disc</h3>
+        {session.config.discViewerPort > 0 && !fromLibrary && (
+          <p className="muted">
+            Not sure which file is which? Put the disc back in the drive and open the{' '}
+            <ExternalLink port={session.config.discViewerPort} label="disc viewer" />: pick an item in the disc's menu, then find the file with the same length here
+            (hover a length for the exact time).
+          </p>
+        )}
         <table>
           <thead>
             <tr>
@@ -533,7 +541,9 @@ function VideoReview() {
                       {r.rel}
                       {r.note && <div className="muted" style={{ fontSize: '0.8rem', maxWidth: 260 }}>{r.note}</div>}
                     </td>
-                    <td className="num">{formatLength(r.length)}</td>
+                    <td className="num" title={formatClock(r.length)}>
+                      {formatLength(r.length)}
+                    </td>
                     <td className="num">{formatSize(r.size)}</td>
                     <td>
                       <div className="stack" style={{ gap: 4 }}>

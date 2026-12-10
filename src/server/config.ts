@@ -34,6 +34,7 @@ export const config = {
   armUrl: env('ARM_URL', 'http://host.docker.internal:8080'), // server-side, for the job list
   armPort: num('ARM_PUBLIC_PORT', 8080), // for links shown in the browser
   picardPort: num('PICARD_PUBLIC_PORT', 0), // 0 = Picard not installed
+  discViewerPort: num('DISC_VIEWER_PUBLIC_PORT', 0), // 0 = disc viewer not installed
   musicbrainzContact: env('MUSICBRAINZ_CONTACT'),
 
   appPassword: env('APP_PASSWORD'),
@@ -43,6 +44,7 @@ export const config = {
 export type PublicConfig = {
   armPort: number
   picardPort: number
+  discViewerPort: number
   tmdbConfigured: boolean
   authEnabled: boolean
 }
@@ -50,6 +52,7 @@ export type PublicConfig = {
 export const publicConfig = (): PublicConfig => ({
   armPort: config.armPort,
   picardPort: config.picardPort,
+  discViewerPort: config.discViewerPort,
   tmdbConfigured: Boolean(config.tmdbKey),
   authEnabled: Boolean(config.appPassword),
 })

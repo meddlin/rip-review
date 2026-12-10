@@ -13,8 +13,29 @@
     - { path: "{{ rip_review_dir }}", owner: root, mode: "0755" }
     - { path: "{{ rip_review_dir }}/beets", owner: root, mode: "0755" }
     - { path: "{{ arm_home }}/picard", owner: arm, mode: "0750" }
+    - { path: "{{ arm_home }}/disc-viewer", owner: arm, mode: "0750" }
+    - { path: "{{ arm_home }}/disc-viewer/aacs", owner: arm, mode: "0750" }
   loop_control:
     label: "{{ item.path }}"
+
+# The disc viewer needs the drive: it runs only when the first of arm_drives is on the VM.
+- name: Find the drive for the disc viewer
+  ansible.builtin.stat:
+    path: "{{ arm_drives | first | default('/dev/sr0') }}"
+  register: rip_review_disc_drive
+
+- name: Find the group that may open the drive
+  ansible.builtin.getent:
+    database: group
+    key: cdrom
+    fail_key: false
+
+- name: Note which optional services run
+  ansible.builtin.set_fact:
+    rip_review_disc_viewer: "{{ disc_viewer_enabled and rip_review_disc_drive.stat.exists }}"
+    rip_review_profiles: >-
+      {{ (['picard'] if picard_enabled else [])
+         + (['disc-viewer'] if (disc_viewer_enabled and rip_review_disc_drive.stat.exists) else []) }}
 
 - name: Copy the compose file and beets config
   ansible.builtin.copy:
@@ -68,18 +89,22 @@
     - { key: MUSIC_MP3_DIR, value: "{{ nas_paths.music_mp3 }}" }
     - { key: MOVIES_DIR, value: "{{ nas_paths.movies }}" }
     - { key: TV_DIR, value: "{{ nas_paths.tv }}" }
-    - { key: COMPOSE_PROFILES, value: picard, state: "{{ 'present' if picard_enabled else 'absent' }}" }
+    - { key: COMPOSE_PROFILES, value: "{{ rip_review_profiles | join(',') }}", state: "{{ 'present' if rip_review_profiles else 'absent' }}" }
     - { key: PICARD_PUBLIC_PORT, value: "{{ picard_port }}", state: "{{ 'present' if picard_enabled else 'absent' }}" }
     - { key: PICARD_CONFIG_DIR, value: "{{ arm_home }}/picard" }
+    - { key: DISC_VIEWER_PUBLIC_PORT, value: "{{ disc_viewer_port }}", state: "{{ 'present' if rip_review_disc_viewer else 'absent' }}" }
+    - { key: DISC_DEVICE, value: "{{ arm_drives | first | default('/dev/sr0') }}" }
+    - { key: CDROM_GID, value: "{{ (ansible_facts.getent_group.cdrom | default([none, '24']))[1] }}" }
+    - { key: DISC_VIEWER_CONFIG_DIR, value: "{{ arm_home }}/disc-viewer" }
   loop_control:
     label: "{{ item.key }}"
   no_log: "{{ item.key in ['APP_PASSWORD', 'TMDB_API_KEY'] }}"
   register: rip_review_env
 
-- name: Start rip-review{{ ' and Picard' if picard_enabled else '' }}
+- name: Start rip-review{{ ' and ' + (rip_review_profiles | join(', ')) if rip_review_profiles else '' }}
   community.docker.docker_compose_v2:
     project_src: "{{ rip_review_dir }}"
-    profiles: "{{ ['picard'] if picard_enabled else [] }}"
+    profiles: "{{ rip_review_profiles }}"
     state: present
     pull: "{{ 'always' if rip_review_version == 'latest' else 'missing' }}"
     recreate: "{{ 'always' if (rip_review_files.changed or rip_review_beets.changed or rip_review_env.changed) else 'auto' }}"

@@ -33,6 +33,7 @@ rip-review can sit on the home screen like an app, opening full screen without S
   Each title shows what TheDiscDB said about it. A menu lists other close matches (another edition or disc) with **Apply** and **Clear**. Titles TheDiscDB doesn't name (often logos or menus) keep ARM's file name; type a name if you want one. If your edition isn't catalogued, everything works as before, and you can add the disc at thediscdb.com.
 - **Identify it:** search TMDb and click the right result. This fills in the title, year and TMDb id (the folder gets `[tmdbid-…]` so Jellyfin matches it exactly). Or type the title and year yourself.
 - **Check each title** using its three thumbnails, length and size, and say what it is. Click a thumbnail to see it larger, or **▶** to watch the title in the page (**Play from here** in the larger view starts at that frame). The player picks any point with its bar, the jump buttons or ← / → (shift for a minute), and lists the title's audio tracks, so a second copy of the main feature can be told apart from one with a commentary. It streams a 540p copy made as you watch (HDR shown tone-mapped), so the original's quality isn't what you see. Safari (and other browsers that play HLS) gets it in 6-second pieces made as they're needed, so its own controls can seek too; a jump far ahead takes a moment while the server starts there. Then say what it is: main feature, bonus feature (with the Jellyfin folder: `featurettes/`, `deleted scenes/`, `trailers/`…), episode, "play all", or not wanted. The **Name** column sets a bonus feature's file name (Jellyfin shows it as the title) or an episode's name.
+- **Still not sure which title is which?** Look at the disc's own menu in the [disc viewer](#the-discs-own-menu-disc-viewer) and match lengths. Hover a length to see the exact time.
 - **Audio tracks:** each title you save has an **Audio** button under its role. It lists the title's audio tracks; untick the ones you don't want, or use **Only this one**, and **▶ Listen** plays the title with that track. The saved file keeps the video, subtitles and chapters with only the ticked tracks (the first one plays by default); nothing is re-encoded, so it takes about as long as a normal copy. **Will be saved as** shows which tracks each file keeps. Two common uses:
   - **A commentary as its own bonus feature.** Some discs have a second copy of the movie that their "Commentary" menu plays (TheDiscDB sets it aside as another copy of the main feature). Make it a **Bonus feature**, name it `Commentary`, and keep **only** the commentary track (usually the last English stereo track; **▶ Listen** to be sure). Jellyfin then lists it under the movie's extras. Disc commentaries are already mixed with the film's sound, so the commentary track on its own is what the disc plays. It stores the video a second time (about the size of the main feature).
   - **Dropping dubbed languages** from the main feature to save space (a few GB on a 4K disc).
@@ -42,6 +43,24 @@ rip-review can sit on the home screen like an app, opening full screen without S
 - **Reject** moves the rip to the Rejected page; nothing is deleted.
 
 ARM keeps every title of at least its `MINLENGTH` (about 2 minutes is a good value), so bonus features reach the review. ARM's own default of 10 minutes skips most trailers, featurettes and deleted scenes.
+
+### The disc's own menu (disc viewer)
+
+When the thumbnails and TheDiscDB don't settle it, the disc's own menu does: its "Deleted Scenes" or "Making Of" entry plays one particular title. The disc viewer (the **Disc** link at the top, if you run it; see [deploy.md](deploy.md#disc-viewer-optional)) is VLC in a browser tab, showing the disc in the VM's drive with its menus.
+
+1. **Stop ARM ripping it again.** In ARM, open **Settings → Drives**, edit the drive and set **Drive Mode** to **Manual**. ARM then only reads the disc's title list and waits for you to choose titles. Choose none: after 30 minutes it gives up and ejects the disc. Set it back to **Auto** when you're done. (Or stop ARM for the time being: `sudo docker stop arm-rippers`, and `sudo docker start arm-rippers` afterwards.)
+2. **Insert the disc** and open the disc viewer. Within a few seconds VLC starts the disc at its menu. Sound starts muted: open the viewer's side panel (the small tab on the left edge) and turn up **Audio**.
+3. **Pick a menu item** (click it, or use the arrow keys and Enter) and note how long it is: the right-hand time under the picture, or **Playback → Title** for which title it is. Then find the file of that length on the review page (hover a length for the exact time). Don't go by title numbers: MakeMKV numbers titles differently from the disc, and skips the short ones.
+
+To start over, close VLC (**Media → Quit** or Ctrl+Q): it opens again, back at the menu.
+
+What works:
+
+- **DVDs:** menus work.
+- **Blu-rays:** VLC needs a keys file to read the disc (see [deploy.md](deploy.md#disc-viewer-optional)). With one, it shows the menu if libbluray can run it; most Blu-ray menus are Java programs, and some don't load or hang. If there's no menu, VLC plays the disc's titles directly: **Playback → Title** lists them with their lengths.
+- **4K UHD:** not supported in practice (newer encryption, and 4K is too slow to decode in the VM). The bonus features are usually on the Blu-ray in the same box; for anything on the 4K disc itself, use another player (a PS5, say) and match the running time it shows.
+
+The picture is streamed to the browser, so it's choppy; it's for finding your way around the menu, not for watching. To watch a ripped file, use **▶** on the review page.
 
 **Fixing titles before ripping (optional):** ARM can wait after identifying a movie disc (its manual-wait setting). During that time you can correct the title in the ARM web UI, which saves an edit later.
 

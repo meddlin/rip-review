@@ -48,6 +48,7 @@ function RootLayout() {
         <span className="spacer" />
         <ExternalLink port={session.config.armPort} label="ARM" />
         {session.config.picardPort > 0 && <ExternalLink port={session.config.picardPort} label="Picard" />}
+        {session.config.discViewerPort > 0 && <ExternalLink port={session.config.discViewerPort} label="Disc" />}
         {session.config.authEnabled && (
           <button
             className="small"
@@ -68,7 +69,7 @@ function RootLayout() {
   )
 }
 
-/** Link to another service on the same host (ARM, Picard). */
+/** Link to another service on the same host (ARM, Picard, the disc viewer). */
 export function ExternalLink({ port, label, path = '' }: { port: number; label: string; path?: string }) {
   // The host is only known in the browser, so fill the address in after the page loads
   const [href, setHref] = useState('#')

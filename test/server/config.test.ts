@@ -3,7 +3,7 @@ import { describe, expect, it, vi } from 'vitest'
 const VARS = [
   'MUSIC_STAGING', 'COMPLETED_DIR', 'REJECTED_DIR', 'BUSY_DIRS', 'MUSIC_FLAC_DIR', 'MUSIC_MP3_DIR', 'MOVIES_DIR', 'TV_DIR',
   'REQUIRE_NETWORK_MOUNT', 'SETTLE_MINUTES', 'STATE_DIR', 'BEET', 'TMDB_API_KEY', 'ARM_URL', 'ARM_PUBLIC_PORT',
-  'PICARD_PUBLIC_PORT', 'MUSICBRAINZ_CONTACT', 'APP_PASSWORD', 'SESSION_SECRET',
+  'PICARD_PUBLIC_PORT', 'DISC_VIEWER_PUBLIC_PORT', 'MUSICBRAINZ_CONTACT', 'APP_PASSWORD', 'SESSION_SECRET',
 ]
 
 /** Load config.ts fresh with exactly these settings in the environment. */
@@ -29,6 +29,7 @@ describe('config', () => {
       beet: 'beet',
       armPort: 8080,
       picardPort: 0,
+      discViewerPort: 0,
       tmdbKey: '',
       appPassword: '',
     })
@@ -60,9 +61,9 @@ describe('config', () => {
   })
 
   it('tells the browser what is configured without leaking secrets', async () => {
-    const { publicConfig } = await load({ TMDB_API_KEY: 'tmdb-secret', APP_PASSWORD: 'hunter2', PICARD_PUBLIC_PORT: '5800' })
+    const { publicConfig } = await load({ TMDB_API_KEY: 'tmdb-secret', APP_PASSWORD: 'hunter2', PICARD_PUBLIC_PORT: '5800', DISC_VIEWER_PUBLIC_PORT: '5810' })
     const pub = publicConfig()
-    expect(pub).toEqual({ armPort: 8080, picardPort: 5800, tmdbConfigured: true, authEnabled: true })
+    expect(pub).toEqual({ armPort: 8080, picardPort: 5800, discViewerPort: 5810, tmdbConfigured: true, authEnabled: true })
     expect(JSON.stringify(pub)).not.toMatch(/tmdb-secret|hunter2/)
     expect((await load()).publicConfig()).toMatchObject({ tmdbConfigured: false, authEnabled: false })
   })

@@ -3,6 +3,7 @@ import {
   cleanName,
   findDuplicates,
   folderName,
+  formatClock,
   formatLength,
   formatSize,
   guessRoles,
@@ -301,6 +302,15 @@ describe('formatting', () => {
     expect(formatLength(1398)).toBe('23:18')
     expect(formatLength(3600)).toBe('1h00m')
     expect(formatLength(10227)).toBe('2h50m')
+  })
+  it('formats exact lengths the way a player shows them', () => {
+    expect(formatClock(null)).toBe('')
+    expect(formatClock(Number.NaN)).toBe('')
+    expect(formatClock(0)).toBe('0:00')
+    expect(formatClock(245.4)).toBe('4:05')
+    expect(formatClock(1398)).toBe('23:18')
+    expect(formatClock(3600)).toBe('1:00:00')
+    expect(formatClock(10227)).toBe('2:50:27')
   })
   it('formats sizes', () => {
     expect(formatSize(0)).toBe('0 B')
