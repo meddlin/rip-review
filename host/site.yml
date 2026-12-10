@@ -67,11 +67,16 @@
             ARM         http://{{ ansible_host | default(inventory_hostname) }}:{{ arm_web_port }}
           {% if picard_enabled %}  Picard      http://{{ ansible_host | default(inventory_hostname) }}:{{ picard_port }}
           {% endif %}
+          {% if rip_review_disc_viewer | default(false) %}  Disc viewer http://{{ ansible_host | default(inventory_hostname) }}:{{ disc_viewer_port }}
+          {% endif %}
 
           By hand, once:
             1. ARM: log in as admin / password and change the password.
           {% if picard_enabled %}  2. Picard: Options > File naming, turn off "Rename files" and "Move files"
                  (rip-review and beets do the filing).
+          {% endif %}
+          {% if rip_review_disc_viewer | default(false) %}  - Disc viewer, for Blu-ray menus: put a KEYDB.cfg in {{ arm_home }}/disc-viewer/aacs/
+              (DVDs need nothing). See docs/deploy.md, "Disc viewer".
           {% endif %}
           {% if arm_present_drives is defined and arm_present_drives | length == 0 %}  ! No optical drive was found on the VM. Pass the USB drive through,
               then re-run: ./setup.sh --tags arm

@@ -1,0 +1,44 @@
+#!/bin/sh
+# Opens the disc in VLC, with its menus, whenever one is inserted, and stops playback when it is
+# taken out. Blu-ray: bluray://, DVD: dvd:// (VLC's "with menus" modes for both).
+set -u
+dev="${DISC_DEVICE:-/dev/sr0}"
+sock=/tmp/vlc.sock
+seen=""   # the disc VLC was last given, as "label|uuid"; empty = no disc
+
+vlc_cmd() { printf '%s\n' "$@" | nc -U -q 1 "$sock" > /dev/null 2>&1; }
+
+log() { echo "[disc-watcher] $*"; }
+
+if [ ! -e "$dev" ]; then
+    log "$dev does not exist: pass the drive to this container (DISC_DEVICE in .env)"
+fi
+
+while :; do
+    if [ -e "$dev" ] && info=$(blkid -p -o export "$dev" 2>/dev/null); then
+        label=$(printf '%s\n' "$info" | sed -n 's/^LABEL=//p')
+        uuid=$(printf '%s\n' "$info" | sed -n 's/^UUID=//p')
+        current="${label}|${uuid}"
+    else
+        current=""
+    fi
+    if [ "$current" != "$seen" ] && [ -S "$sock" ]; then
+        if [ -z "$current" ]; then
+            log "disc removed"
+            vlc_cmd stop clear && seen=""
+        else
+            # bd_info fails on anything without a BDMV folder (a DVD); on a Blu-ray it reports
+            # what it found, even when the disc can't be decrypted
+            if bd=$(bd_info "$dev" 2>&1) || printf '%s\n' "$bd" | grep -qi 'bluray detected'; then
+                mrl="bluray://$dev"
+                log "Blu-ray inserted: ${label:-no label}"
+                printf '%s\n' "$bd" | grep -iE 'AACS|BD\+|BD-J|Java|detected|handled' | sed 's/^/  /'
+            else
+                mrl="dvd://$dev"
+                log "DVD inserted: ${label:-no label}"
+            fi
+            vlc_cmd stop clear "add $mrl" && seen="$current"
+        fi
+    fi
+    sleep 3
+done
