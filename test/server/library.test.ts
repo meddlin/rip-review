@@ -9,7 +9,7 @@ vi.mock('../../src/server/config', () => ({ config }))
 const proc = vi.hoisted(() => ({ run: vi.fn(), runStreaming: vi.fn() }))
 vi.mock('../../src/server/util', async (importOriginal) => ({ ...(await importOriginal<typeof import('../../src/server/util')>()), ...proc }))
 
-import { inPlaceConflicts, libraryIndex, mountProblems, moveFile, nextEpisode, renameInLibrary, reorganizeInPlace, scanMovies, scanShows, type ShowEntry } from '../../src/server/library'
+import { inPlaceConflicts, libraryIndex, mountProblems, moveFile, moveKeepingAudio, nextEpisode, renameInLibrary, reorganizeInPlace, scanMovies, scanShows, type ShowEntry } from '../../src/server/library'
 import type { VideoPlan } from '../../src/lib/plan'
 
 const tmp = useTempDir()
@@ -235,6 +235,74 @@ describe('moveFile', () => {
     vi.spyOn(fs, 'mkdir').mockRejectedValueOnce(staleError('mkdir', path.dirname(dest)))
     await expect(moveFile('/a', dest, () => {})).rejects.toThrow(`sudo umount -f -l ${config.tvDir} && sudo mount ${config.tvDir}`)
     expect(proc.runStreaming).not.toHaveBeenCalled()
+  })
+})
+
+describe('moveKeepingAudio', () => {
+  // ffprobe gives the length; a stand-in ffmpeg writes its output file (the last argument) and reports progress
+  const ffmpegWrites = (contents: string, { code = 0, stderr = '' } = {}) => {
+    proc.run.mockResolvedValue({ code: 0, stdout: JSON.stringify({ format: { duration: '100' } }), stderr: '' })
+    proc.runStreaming.mockImplementation(async (_cmd: string, args: string[], onLine: (l: string) => void) => {
+      await fs.writeFile(args[args.length - 1], contents)
+      onLine('out_time_us=N/A')
+      onLine('out_time_us=25000000')
+      onLine('progress=continue')
+      onLine('out_time_us=100000000')
+      return { code, stdout: '', stderr }
+    })
+  }
+  const listing = async (dir: string) => (await fs.readdir(dir)).sort()
+
+  it('writes the copy through a hidden file, then removes the source', async () => {
+    await makeFiles(tmp.path, { 'staging/Top Gun_t02.mkv': 'twelve tracks' })
+    const src = path.join(tmp.path, 'staging/Top Gun_t02.mkv')
+    const dest = path.join(config.moviesDir, 'Top Gun (1986)/extras/Commentary.mkv')
+    ffmpegWrites('commentary only')
+    const progress: number[] = []
+    await moveKeepingAudio(src, dest, [11], (f) => progress.push(f))
+    expect(progress).toEqual([0.25, 1])
+    expect(await fs.readFile(dest, 'utf8')).toBe('commentary only')
+    expect(await listing(path.dirname(dest))).toEqual(['Commentary.mkv'])
+    expect(await listing(path.join(tmp.path, 'staging'))).toEqual([])
+    const [cmd, args] = proc.runStreaming.mock.calls[0]
+    expect(cmd).toBe('ffmpeg')
+    expect(args).toContain('0:a:11')
+    expect(args[args.indexOf('-i') + 1]).toBe(src)
+    expect(path.basename(args[args.length - 1])).toMatch(/^\.rip-review-\d+-Commentary\.mkv$/)
+  })
+  it('rewrites a library file in place when source and destination are the same', async () => {
+    await makeFiles(config.moviesDir, { 'Top Gun (1986)/Top Gun (1986).mkv': 'twelve tracks' })
+    const file = path.join(config.moviesDir, 'Top Gun (1986)/Top Gun (1986).mkv')
+    ffmpegWrites('two tracks')
+    await moveKeepingAudio(file, file, [0, 1], () => {})
+    expect(await fs.readFile(file, 'utf8')).toBe('two tracks')
+    expect(await listing(path.dirname(file))).toEqual(['Top Gun (1986).mkv'])
+  })
+  it('leaves nothing behind and keeps the source when ffmpeg fails', async () => {
+    await makeFiles(tmp.path, { 'staging/a.mkv': 'original' })
+    const src = path.join(tmp.path, 'staging/a.mkv')
+    const dest = path.join(config.moviesDir, 'A (2000)/A (2000).mkv')
+    ffmpegWrites('half a file', { code: 1, stderr: 'Error writing trailer: No space left on device\n' })
+    await expect(moveKeepingAudio(src, dest, [0], () => {})).rejects.toThrow('ffmpeg failed (1): Error writing trailer: No space left on device')
+    expect(await listing(path.dirname(dest))).toEqual([])
+    expect(await fs.readFile(src, 'utf8')).toBe('original')
+  })
+  it('never overwrites a file that appeared at the destination meanwhile', async () => {
+    await makeFiles(tmp.path, { 'staging/a.mkv': 'original' })
+    await makeFiles(config.moviesDir, { 'A (2000)/A (2000).mkv': 'already there' })
+    const src = path.join(tmp.path, 'staging/a.mkv')
+    const dest = path.join(config.moviesDir, 'A (2000)/A (2000).mkv')
+    ffmpegWrites('copy')
+    await expect(moveKeepingAudio(src, dest, [0], () => {})).rejects.toThrow('already exists')
+    expect(await fs.readFile(dest, 'utf8')).toBe('already there')
+    expect(await listing(path.dirname(dest))).toEqual(['A (2000).mkv'])
+    expect(await fs.readFile(src, 'utf8')).toBe('original')
+  })
+  it('explains a share that went stale during the copy', async () => {
+    await makeFiles(tmp.path, { 'staging/a.mkv': 'original' })
+    const dest = path.join(config.moviesDir, 'A (2000)/A (2000).mkv')
+    ffmpegWrites('', { code: 1, stderr: `${dest}: Stale file handle\n` })
+    await expect(moveKeepingAudio(path.join(tmp.path, 'staging/a.mkv'), dest, [0], () => {})).rejects.toThrow(`The NAS share ${config.moviesDir} has gone stale`)
   })
 })
 

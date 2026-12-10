@@ -9,6 +9,7 @@ export type PlanFile = {
   name?: string // bonus feature or episode name (typed, or from TheDiscDB); empty = keep the file name
   episode?: number // TV: explicit episode number (otherwise firstEpisode + order)
   order?: number // TV: episode order (0-based), used when no explicit number is set
+  audio?: number[] // audio tracks to keep (0-based, in the file's order); unset keeps them all
 }
 
 export type VideoSaveInput = {
@@ -28,7 +29,8 @@ export type VideoSaveInput = {
   existingShowFolder?: string | null // reuse the show's folder name already on the NAS
 }
 
-export type PlannedMove = { rel: string; dest: string } // dest is relative to the movies/tv root
+// dest is relative to the movies/tv root. With audio, the saved file keeps only those audio tracks (sorted).
+export type PlannedMove = { rel: string; dest: string; audio?: number[] }
 export type VideoPlan = { moves: PlannedMove[]; reject: string[]; errors: string[]; folder: string }
 
 const ext = (rel: string) => {
@@ -62,7 +64,7 @@ export function planVideoSave(input: VideoSaveInput): VideoPlan {
     for (const f of input.files.filter((x) => x.role === 'extra' || x.role === 'episode')) {
       moves.push({ rel: f.rel, dest: `${folder}/${f.extraFolder ?? 'extras'}/${extraFile(f, extraPrefix)}` })
     }
-    return finish(moves, reject, errors, folder)
+    return finish(moves, reject, errors, folder, input.files)
   }
 
   // TV
@@ -91,10 +93,18 @@ export function planVideoSave(input: VideoSaveInput): VideoPlan {
   for (const f of input.files.filter((x) => x.role === 'extra' || x.role === 'main')) {
     moves.push({ rel: f.rel, dest: `${folder}/${f.extraFolder ?? 'extras'}/${extraFile(f, `S${pad(season)}${discTag} `)}` })
   }
-  return finish(moves, reject, errors, folder)
+  return finish(moves, reject, errors, folder, input.files)
 }
 
-function finish(moves: PlannedMove[], reject: string[], errors: string[], folder: string): VideoPlan {
+function finish(moves: PlannedMove[], reject: string[], errors: string[], folder: string, files: PlanFile[]): VideoPlan {
+  const byRel = new Map(files.map((f) => [f.rel, f]))
+  for (const m of moves) {
+    const audio = byRel.get(m.rel)?.audio
+    if (!audio) continue
+    if (!audio.length) errors.push(`Keep at least one audio track in ${m.rel}.`)
+    else if (audio.some((n) => !Number.isInteger(n) || n < 0)) errors.push(`Audio track numbers in ${m.rel} must be whole numbers, 0 or more.`)
+    else m.audio = [...new Set(audio)].sort((a, b) => a - b)
+  }
   const dests = moves.map((m) => m.dest.toLowerCase())
   if (new Set(dests).size !== dests.length) errors.push('Two titles would be saved to the same file name.')
   return { moves, reject, errors, folder }

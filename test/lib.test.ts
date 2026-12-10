@@ -390,6 +390,43 @@ describe('planVideoSave: validation', () => {
   })
 })
 
+describe('planVideoSave: audio tracks', () => {
+  const topGun = (files: VideoSaveInput['files']): VideoSaveInput => ({ type: 'movie', title: 'Top Gun', year: '1986', tmdbId: null, includeTmdbId: false, files })
+
+  it('saves a commentary copy as a bonus feature with only its commentary track', () => {
+    const p = planVideoSave(topGun([
+      { rel: 'Top-Gun (1986).mkv', role: 'main' },
+      { rel: 'extras/Top Gun_t02.mkv', role: 'extra', name: 'Commentary', audio: [11] },
+    ]))
+    expect(p.errors).toEqual([])
+    expect(p.moves).toEqual([
+      { rel: 'Top-Gun (1986).mkv', dest: 'Top Gun (1986)/Top Gun (1986).mkv' }, // no audio: moved as it is
+      { rel: 'extras/Top Gun_t02.mkv', dest: 'Top Gun (1986)/extras/Commentary.mkv', audio: [11] },
+    ])
+  })
+  it('keeps the tracks in the file\'s order, once each', () => {
+    const p = planVideoSave(topGun([{ rel: 'a.mkv', role: 'main', audio: [11, 0, 1, 0] }]))
+    expect(p.moves[0].audio).toEqual([0, 1, 11])
+  })
+  it('works for TV episodes and extras too', () => {
+    const p = planVideoSave({ type: 'tv', title: 'Show', year: '', tmdbId: null, includeTmdbId: false, files: [
+      { rel: 'e1.mkv', role: 'episode', order: 0, audio: [1] },
+      { rel: 'x.mkv', role: 'extra', audio: [0] },
+    ] })
+    expect(p.moves.map((m) => m.audio)).toEqual([[1], [0]])
+  })
+  it('needs at least one track, numbered from 0', () => {
+    expect(planVideoSave(topGun([{ rel: 'a.mkv', role: 'main', audio: [] }])).errors).toContain('Keep at least one audio track in a.mkv.')
+    expect(planVideoSave(topGun([{ rel: 'a.mkv', role: 'main', audio: [-1] }])).errors).toContain('Audio track numbers in a.mkv must be whole numbers, 0 or more.')
+    expect(planVideoSave(topGun([{ rel: 'a.mkv', role: 'main', audio: [1.5] }])).errors).toContain('Audio track numbers in a.mkv must be whole numbers, 0 or more.')
+  })
+  it('ignores the choice on a title that is not saved', () => {
+    const p = planVideoSave(topGun([{ rel: 'a.mkv', role: 'main' }, { rel: 'b.mkv', role: 'ignore', audio: [] }]))
+    expect(p.errors).toEqual([])
+    expect(p.reject).toEqual(['b.mkv'])
+  })
+})
+
 describe('write progress', () => {
   it('measures growth between two samples of a folder', () => {
     expect(bytesPerSecond(undefined, 500, 10_000)).toBeNull()

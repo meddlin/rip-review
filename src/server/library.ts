@@ -5,6 +5,8 @@ import { parseEpisode, parseFolderName, parseRsyncProgress, VIDEO_EXT, type Libr
 import type { VideoPlan } from '../lib/plan'
 import type { LibraryIndex } from '../lib/tracker'
 import { config } from './config'
+import { probe } from './probe'
+import { keepAudio } from './remux'
 import { assertInside, exists, naturalCompare, removeEmptyDirs, run, runStreaming } from './util'
 
 export type MovieEntry = LibraryEntry & { files: string[] }
@@ -151,6 +153,27 @@ export async function moveFile(src: string, dest: string, onProgress: (p: RsyncP
   if (r.code === 0) return
   if (isStale(r.stderr)) throw new Error(staleMessage(shareOf(dest)))
   throw new Error(`rsync failed (${r.code}): ${r.stderr.trim().slice(-500)}`)
+}
+
+/**
+ * Like moveFile, but the copy keeps only audio tracks `audio` (0-based). With dest = src the file is rewritten
+ * in place (a title already in the library). ffmpeg writes a hidden file next to dest that only takes dest's
+ * name once it's complete, so a failed copy never leaves a half-written title behind. Reports 0-1.
+ */
+export async function moveKeepingAudio(src: string, dest: string, audio: number[], onProgress: (fraction: number) => void) {
+  const inPlace = path.resolve(src) === path.resolve(dest)
+  const tmp = path.join(path.dirname(dest), `.rip-review-${Date.now()}-${path.basename(dest)}`)
+  try {
+    await fs.mkdir(path.dirname(dest), { recursive: true })
+    await keepAudio(src, tmp, audio, (await probe(src)).duration, onProgress)
+    if (!inPlace && (await exists(dest))) throw new Error(`${dest} already exists.`)
+    await fs.rename(tmp, dest)
+  } catch (e) {
+    await fs.rm(tmp, { force: true }).catch(() => {})
+    if (isStale(e)) throw new Error(staleMessage(shareOf(dest)))
+    throw e
+  }
+  if (!inPlace) await fs.rm(src)
 }
 
 /** Rename inside one library root (movies or tv), refusing to leave it or overwrite. */

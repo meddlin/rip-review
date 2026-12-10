@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { Fragment, useEffect, useMemo, useRef, useState } from 'react'
 import { createFileRoute, useRouter } from '@tanstack/react-router'
 import { errorText, useAsync, useDebounced } from '~/lib/hooks'
 import { EXTRA_FOLDERS, formatClock, formatLength, formatSize, type ExtraFolder, type VideoRole } from '~/lib/media'
@@ -16,6 +16,18 @@ export const Route = createFileRoute('/video/$id')({
 
 type Row = PlanFile & { size: number; modified: number; length: number | null; name: string; note?: string }
 type Tmdb = Awaited<ReturnType<typeof tmdbSearch>>[number]
+type Track = { index: number; label: string }
+
+/** Roles whose file is saved, so its audio tracks can be chosen. */
+const SAVED_ROLES: VideoRole[] = ['main', 'extra', 'episode']
+
+/** "Audio: all 12 tracks" / "Audio: only track 12" / "Audio: 3 of 12 tracks" for the row's button. */
+function audioSummary(audio: number[] | undefined, count: number | null) {
+  if (!audio) return count === null ? 'Audio: all tracks' : count === 1 ? 'Audio: 1 track' : `Audio: all ${count} tracks`
+  if (audio.length === 0) return 'Audio: none'
+  if (audio.length === 1) return `Audio: only track ${audio[0] + 1}`
+  return `Audio: ${audio.length}${count === null ? '' : ` of ${count}`} tracks`
+}
 
 const ROLE_OPTIONS: Record<'movie' | 'tv', { value: VideoRole; label: string }[]> = {
   movie: [
@@ -111,7 +123,22 @@ function VideoReview() {
   const [busy, setBusy] = useState('')
   const [error, setError] = useState('')
   const [zoom, setZoom] = useState<{ rel: string; frame: number } | null>(null)
-  const [watch, setWatch] = useState<{ rel: string; start: number } | null>(null)
+  const [watch, setWatch] = useState<{ rel: string; start: number; audio?: number } | null>(null)
+  const [audioFor, setAudioFor] = useState<string | null>(null) // the title whose audio tracks are listed
+  const [tracks, setTracks] = useState<Record<string, Track[] | 'error'>>({})
+
+  // A title's audio tracks, read when its list is first opened
+  const loadTracks = (rel: string) => {
+    setTracks(({ [rel]: _, ...rest }) => rest)
+    fetch(`/api/preview?id=${encodeURIComponent(rip.id)}&f=${encodeURIComponent(rel)}&info`)
+      .then((r) => (r.ok ? r.json() : Promise.reject(new Error(String(r.status)))))
+      .then((j: { audio: Track[] }) => setTracks((t) => ({ ...t, [rel]: j.audio })))
+      .catch(() => setTracks((t) => ({ ...t, [rel]: 'error' })))
+  }
+  const toggleAudioList = (rel: string) => {
+    setAudioFor((open) => (open === rel ? null : rel))
+    if (!Array.isArray(tracks[rel])) loadTracks(rel)
+  }
 
   const changeType = (t: 'movie' | 'tv') => {
     setType(t)
@@ -198,7 +225,7 @@ function VideoReview() {
     season,
     firstEpisode: first,
     episodeNames,
-    files: rows.map(({ rel, role, extraFolder, order, name, episode }) => ({ rel, role, extraFolder, order, name, episode })),
+    files: rows.map(({ rel, role, extraFolder, order, name, episode, audio }) => ({ rel, role, extraFolder, order, name, episode, audio })),
   }
   const previewKey = useDebounced(JSON.stringify(input), 300)
   const preview = useAsync(() => previewVideoSave({ data: JSON.parse(previewKey) }), previewKey)
@@ -216,6 +243,12 @@ function VideoReview() {
       }
       return next
     })
+  /** Tick or untick one audio track; every track ticked is the same as keeping the file as it is. */
+  const setTrack = (r: Row, index: number, keep: boolean, count: number) => {
+    const current = r.audio ?? Array.from({ length: count }, (_, i) => i)
+    const next = keep ? [...new Set([...current, index])].sort((a, b) => a - b) : current.filter((i) => i !== index)
+    setRow(r.rel, { audio: next.length === count ? undefined : next })
+  }
   const move = (rel: string, dir: -1 | 1) => {
     const idx = episodeRows.findIndex((r) => r.rel === rel)
     const other = episodeRows[idx + dir]
@@ -487,82 +520,152 @@ function VideoReview() {
             {rows.map((r) => {
               const epIndex = episodeRows.findIndex((e) => e.rel === r.rel)
               const epNo = r.role === 'episode' ? episodeNumber(r) : 0
+              const saved = SAVED_ROLES.includes(r.role)
+              const list = tracks[r.rel]
               return (
-                <tr key={r.rel}>
-                  <td>
-                    <div className="thumbs">
-                      {FRAMES.map((p, i) => (
-                        <button key={p} type="button" title="Show larger" onClick={() => setZoom({ rel: r.rel, frame: i })}>
-                          <img loading="lazy" alt={`${r.rel}, frame ${i + 1}`} src={thumbUrl(rip.id, r, p)} />
-                        </button>
-                      ))}
-                      <button type="button" className="play" title="Watch this title" aria-label={`Watch ${r.rel}`} onClick={() => setWatch({ rel: r.rel, start: 0 })}>
-                        ▶
-                      </button>
-                    </div>
-                  </td>
-                  <td>
-                    {r.rel}
-                    {r.note && <div className="muted" style={{ fontSize: '0.8rem', maxWidth: 260 }}>{r.note}</div>}
-                  </td>
-                  <td className="num" title={formatClock(r.length)}>
-                    {formatLength(r.length)}
-                  </td>
-                  <td className="num">{formatSize(r.size)}</td>
-                  <td>
-                    <div className="stack" style={{ gap: 4 }}>
-                      <select value={r.role} onChange={(e) => setRow(r.rel, { role: e.target.value as VideoRole })}>
-                        {ROLE_OPTIONS[type].map((o) => (
-                          <option key={o.value} value={o.value}>
-                            {o.label}
-                          </option>
+                <Fragment key={r.rel}>
+                  <tr className={audioFor === r.rel && saved ? 'has-tracks' : undefined}>
+                    <td>
+                      <div className="thumbs">
+                        {FRAMES.map((p, i) => (
+                          <button key={p} type="button" title="Show larger" onClick={() => setZoom({ rel: r.rel, frame: i })}>
+                            <img loading="lazy" alt={`${r.rel}, frame ${i + 1}`} src={thumbUrl(rip.id, r, p)} />
+                          </button>
                         ))}
-                      </select>
-                      {r.role === 'extra' && (
-                        <select value={r.extraFolder} onChange={(e) => setRow(r.rel, { extraFolder: e.target.value as ExtraFolder })}>
-                          {EXTRA_FOLDERS.map((f) => (
-                            <option key={f} value={f}>
-                              {f}/
+                        <button type="button" className="play" title="Watch this title" aria-label={`Watch ${r.rel}`} onClick={() => setWatch({ rel: r.rel, start: 0 })}>
+                          ▶
+                        </button>
+                      </div>
+                    </td>
+                    <td>
+                      {r.rel}
+                      {r.note && <div className="muted" style={{ fontSize: '0.8rem', maxWidth: 260 }}>{r.note}</div>}
+                    </td>
+                    <td className="num" title={formatClock(r.length)}>
+                      {formatLength(r.length)}
+                    </td>
+                    <td className="num">{formatSize(r.size)}</td>
+                    <td>
+                      <div className="stack" style={{ gap: 4 }}>
+                        <select value={r.role} onChange={(e) => setRow(r.rel, { role: e.target.value as VideoRole })}>
+                          {ROLE_OPTIONS[type].map((o) => (
+                            <option key={o.value} value={o.value}>
+                              {o.label}
                             </option>
                           ))}
                         </select>
-                      )}
-                    </div>
-                  </td>
-                  {type === 'tv' && (
-                    <td className="num">
-                      {r.role === 'episode' && (
-                        <div className="row" style={{ flexWrap: 'nowrap', gap: 4 }}>
-                          <span>S{String(season).padStart(2, '0')}E</span>
-                          <input
-                            type="number"
-                            min={1}
-                            value={epNo}
-                            onChange={(e) => setRow(r.rel, { episode: Number(e.target.value) })}
-                            style={{ width: 56 }}
-                            title="Episode number"
-                          />
-                          <button className="small" disabled={epIndex === 0} onClick={() => move(r.rel, -1)} title="Earlier episode">
-                            ↑
+                        {r.role === 'extra' && (
+                          <select value={r.extraFolder} onChange={(e) => setRow(r.rel, { extraFolder: e.target.value as ExtraFolder })}>
+                            {EXTRA_FOLDERS.map((f) => (
+                              <option key={f} value={f}>
+                                {f}/
+                              </option>
+                            ))}
+                          </select>
+                        )}
+                        {saved && (
+                          <button
+                            type="button"
+                            className={`small audio-toggle${r.audio ? ' trimmed' : ''}`}
+                            aria-expanded={audioFor === r.rel}
+                            title="Choose which audio tracks the saved file keeps"
+                            onClick={() => toggleAudioList(r.rel)}
+                          >
+                            {audioSummary(r.audio, Array.isArray(list) ? list.length : null)} {audioFor === r.rel ? '▴' : '▾'}
                           </button>
-                          <button className="small" disabled={epIndex === episodeRows.length - 1} onClick={() => move(r.rel, 1)} title="Later episode">
-                            ↓
-                          </button>
-                        </div>
+                        )}
+                      </div>
+                    </td>
+                    {type === 'tv' && (
+                      <td className="num">
+                        {r.role === 'episode' && (
+                          <div className="row" style={{ flexWrap: 'nowrap', gap: 4 }}>
+                            <span>S{String(season).padStart(2, '0')}E</span>
+                            <input
+                              type="number"
+                              min={1}
+                              value={epNo}
+                              onChange={(e) => setRow(r.rel, { episode: Number(e.target.value) })}
+                              style={{ width: 56 }}
+                              title="Episode number"
+                            />
+                            <button className="small" disabled={epIndex === 0} onClick={() => move(r.rel, -1)} title="Earlier episode">
+                              ↑
+                            </button>
+                            <button className="small" disabled={epIndex === episodeRows.length - 1} onClick={() => move(r.rel, 1)} title="Later episode">
+                              ↓
+                            </button>
+                          </div>
+                        )}
+                      </td>
+                    )}
+                    <td>
+                      {(r.role === 'extra' || r.role === 'episode') && (
+                        <input
+                          value={r.name}
+                          onChange={(e) => setRow(r.rel, { name: e.target.value })}
+                          placeholder={r.role === 'episode' ? episodeNames[epNo] || 'Episode name' : (r.rel.split('/').pop() ?? '').replace(/\.[^.]+$/, '')}
+                          style={{ width: '100%', minWidth: 160 }}
+                        />
                       )}
                     </td>
+                  </tr>
+                  {audioFor === r.rel && saved && (
+                    <tr className="audio-tracks">
+                      <td colSpan={type === 'tv' ? 7 : 6}>
+                        <div className="stack" style={{ gap: 6 }}>
+                          <div className="row">
+                            <strong>Audio tracks to keep in {r.rel}</strong>
+                            <span style={{ flex: 1 }} />
+                            <button type="button" className="small" disabled={!r.audio} onClick={() => setRow(r.rel, { audio: undefined })}>
+                              Keep all
+                            </button>
+                            <button type="button" className="small" onClick={() => setAudioFor(null)}>
+                              Done
+                            </button>
+                          </div>
+                          {list === undefined && <p className="muted" style={{ margin: 0 }}>Reading the audio tracks…</p>}
+                          {list === 'error' && (
+                            <div className="error">
+                              Couldn't read this title's audio tracks.{' '}
+                              <button type="button" className="small" onClick={() => loadTracks(r.rel)}>
+                                Try again
+                              </button>
+                            </div>
+                          )}
+                          {Array.isArray(list) && list.length === 0 && <p className="muted" style={{ margin: 0 }}>This title has no audio tracks.</p>}
+                          {Array.isArray(list) &&
+                            list.map((t) => (
+                              <div className="row track" key={t.index}>
+                                <label className="inline">
+                                  <input type="checkbox" checked={!r.audio || r.audio.includes(t.index)} onChange={(e) => setTrack(r, t.index, e.target.checked, list.length)} />
+                                  Audio {t.index + 1}: {t.label}
+                                </label>
+                                <button type="button" className="small" title="Play this title with this audio track" onClick={() => setWatch({ rel: r.rel, start: 0, audio: t.index })}>
+                                  ▶ Listen
+                                </button>
+                                {list.length > 1 && (
+                                  <button
+                                    type="button"
+                                    className="small"
+                                    disabled={r.audio?.length === 1 && r.audio[0] === t.index}
+                                    onClick={() => setRow(r.rel, { audio: [t.index] })}
+                                  >
+                                    Only this one
+                                  </button>
+                                )}
+                              </div>
+                            ))}
+                          <p className="muted" style={{ margin: 0 }}>
+                            The saved file keeps the video, subtitles and chapters with only the ticked audio tracks, and the first ticked one plays by default.
+                            Nothing is re-encoded, so it takes about as long as copying the file.
+                            {fromLibrary && ' The file on the NAS is rewritten: the other tracks are removed from it.'}
+                          </p>
+                        </div>
+                      </td>
+                    </tr>
                   )}
-                  <td>
-                    {(r.role === 'extra' || r.role === 'episode') && (
-                      <input
-                        value={r.name}
-                        onChange={(e) => setRow(r.rel, { name: e.target.value })}
-                        placeholder={r.role === 'episode' ? episodeNames[epNo] || 'Episode name' : (r.rel.split('/').pop() ?? '').replace(/\.[^.]+$/, '')}
-                        style={{ width: '100%', minWidth: 160 }}
-                      />
-                    )}
-                  </td>
-                </tr>
+                </Fragment>
               )
             })}
           </tbody>
@@ -591,7 +694,12 @@ function VideoReview() {
               </div>
             )}
             <div className="paths">
-              {plan.moves.map((m) => `${m.rel}  →  ${type === 'movie' ? 'movies' : 'tv'}/${m.dest}`).join('\n')}
+              {plan.moves
+                .map((m) => {
+                  const audio = m.audio ? `  (audio ${m.audio.length === 1 ? 'track' : 'tracks'} ${m.audio.map((a) => a + 1).join(', ')} only)` : ''
+                  return `${m.rel}  →  ${type === 'movie' ? 'movies' : 'tv'}/${m.dest}${audio}`
+                })
+                .join('\n')}
               {plan.reject.length > 0 && `\n\nMoved to Rejected: ${plan.reject.join(', ')}`}
             </div>
           </>
@@ -625,7 +733,7 @@ function VideoReview() {
         />
       )}
       {watch && rows.some((r) => r.rel === watch.rel) && (
-        <VideoPlayer id={rip.id} row={rows.find((r) => r.rel === watch.rel)!} start={watch.start} onClose={() => setWatch(null)} />
+        <VideoPlayer id={rip.id} row={rows.find((r) => r.rel === watch.rel)!} start={watch.start} audio={watch.audio} onClose={() => setWatch(null)} />
       )}
     </>
   )
