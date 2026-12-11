@@ -247,7 +247,8 @@ describe('with the app running', () => {
       expect(text(html)).toContain('1 of 3 discs you own are ripped')
       expect(text(html)).toContain('1 left to rip · 1 needs attention · 1 to buy')
       expect(html).toContain('<div class="issue">Bonus features not detected</div>')
-      expect(html).toMatch(/<a [^>]*href="\/tracker"[^>]*>Tracker<\/a>/)
+      // The nav link (an icon, then the text)
+      expect(html).toMatch(/<a [^>]*href="\/tracker"[^>]*>(?:<svg[^]*?<\/svg>)?Tracker<\/a>/)
     })
 
     it('opens a bookmarked view (by status or type), and sends unknown filters to the full list', async () => {

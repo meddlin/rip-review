@@ -5,6 +5,12 @@
 // Over plain http:// the page falls back to photos: one taken on the spot, or several chosen from the library.
 import { useEffect, useRef, useState, type ChangeEvent } from 'react'
 import { useRouter } from '@tanstack/react-router'
+import { Camera, CameraOff, CircleHelp, CircleX, Images, Info, ListPlus, Search, Undo2, type LucideIcon } from 'lucide-react'
+import { ErrorText, Field, Spinner } from '~/components/app'
+import { Button, buttonVariants } from '~/components/ui/button'
+import { Input } from '~/components/ui/input'
+import { NativeSelect, NativeSelectOption } from '~/components/ui/native-select'
+import { cn } from '~/lib/utils'
 import { cleanBarcode, SCAN_STATUSES, type ScanResult, type ScanStatus } from '~/lib/barcode'
 import { errorText } from '~/lib/hooks'
 import { displayName, FORMAT_LABEL, parseBulkTitles, STATUS_LABEL, type TrackerItem, type TrackerKind } from '~/lib/tracker'
@@ -122,48 +128,54 @@ export function ScanPanel() {
     else counts.notFound++
   }
 
+  const fileButton = (primary: boolean) =>
+    cn(buttonVariants({ variant: primary ? 'default' : 'outline' }), 'relative cursor-pointer has-[:focus-visible]:ring-[3px] has-[:focus-visible]:ring-ring/50 aria-disabled:pointer-events-none aria-disabled:opacity-50')
+
   return (
-    <div className="stack scan">
-      <p className="muted" style={{ margin: 0 }}>
+    <div className="flex flex-col gap-4">
+      <p className="text-sm text-muted-foreground">
         Scan the barcode on the back of each case. Discs TheDiscDB knows are added with their title, year and format; for the rest you type the title.
       </p>
-      <div className="row" style={{ alignItems: 'flex-end' }}>
-        <label>
-          Add as
-          <select value={status} onChange={(e) => setStatus(e.target.value as ScanStatus)}>
-            {SCAN_STATUSES.map((s) => (
-              <option key={s} value={s}>
-                {STATUS_LABEL[s]}
-              </option>
-            ))}
-          </select>
-        </label>
-      </div>
+      <Field label="Add as" className="w-fit">
+        <NativeSelect value={status} onChange={(e) => setStatus(e.target.value as ScanStatus)}>
+          {SCAN_STATUSES.map((s) => (
+            <NativeSelectOption key={s} value={s}>
+              {STATUS_LABEL[s]}
+            </NativeSelectOption>
+          ))}
+        </NativeSelect>
+      </Field>
 
       {canLive && <LiveCamera onCode={(code) => scan(code, 'camera')} />}
 
-      <div className="row">
-        <label className={`button file-button ${canLive ? '' : 'primary'}`} aria-disabled={reading}>
+      <div className="flex flex-wrap items-center gap-2">
+        <label className={fileButton(!canLive)} aria-disabled={reading}>
+          <Camera aria-hidden />
           Take a photo
-          <input type="file" accept="image/*" capture="environment" onChange={readPhotos} disabled={reading} className="visually-hidden" />
+          <input type="file" accept="image/*" capture="environment" onChange={readPhotos} disabled={reading} className="sr-only" />
         </label>
-        <label className="button file-button" aria-disabled={reading}>
+        <label className={fileButton(false)} aria-disabled={reading}>
+          <Images aria-hidden />
           Choose photos
-          <input type="file" accept="image/*" multiple onChange={readPhotos} disabled={reading} className="visually-hidden" />
+          <input type="file" accept="image/*" multiple onChange={readPhotos} disabled={reading} className="sr-only" />
         </label>
-        {reading && <span className="muted">Reading…</span>}
+        {reading && (
+          <span className="inline-flex items-center gap-2 text-sm text-muted-foreground">
+            <Spinner />
+            Reading…
+          </span>
+        )}
       </div>
       {canLive === false && (
-        <span className="muted">
+        <span className="text-sm text-muted-foreground">
           For live scanning (point the camera at one case after another), open this page over HTTPS. Over http:// each barcode is a photo; one photo can
           hold several cases.
         </span>
       )}
 
-      <div className="row" style={{ alignItems: 'flex-end' }}>
-        <label style={{ flex: '1 1 200px' }}>
-          Or type the barcode
-          <input
+      <div className="flex flex-wrap items-end gap-2">
+        <Field label="Or type the barcode" className="flex-[1_1_200px]">
+          <Input
             value={typed}
             onChange={(e) => setTyped(e.target.value)}
             onKeyDown={(e) => {
@@ -175,30 +187,35 @@ export function ScanPanel() {
             enterKeyHint="search"
             autoComplete="off"
             placeholder="12 or 13 digits"
+            className="font-mono"
           />
-        </label>
-        <button type="button" disabled={!typed.trim()} onClick={submitTyped}>
+        </Field>
+        <Button type="button" variant="outline" disabled={!typed.trim()} onClick={submitTyped}>
+          <Search />
           Look up
-        </button>
+        </Button>
       </div>
 
-      {message && (
-        <div className={message.bad ? 'error' : 'muted'} role={message.bad ? 'alert' : 'status'}>
-          {message.text}
-        </div>
-      )}
+      {message &&
+        (message.bad ? (
+          <ErrorText role="alert">{message.text}</ErrorText>
+        ) : (
+          <div className="text-sm text-muted-foreground" role="status">
+            {message.text}
+          </div>
+        ))}
 
       {entries.length > 0 && (
-        <>
-          <div className="muted" role="status">
+        <div className="flex flex-col gap-2">
+          <div className="text-sm font-medium" role="status">
             Scanned {entries.length}: {counts.added} added · {counts.onList} already on the list · {counts.notFound} not found
           </div>
-          <ul className="scan-results" aria-label="Scanned barcodes">
+          <ul className="flex flex-col divide-y overflow-hidden rounded-lg border" aria-label="Scanned barcodes">
             {entries.map((e) => (
               <ScanEntry key={e.code} entry={e} status={status} onChange={(patch) => update(e.code, patch)} onRetry={() => retry(e.code)} />
             ))}
           </ul>
-        </>
+        </div>
       )}
     </div>
   )
@@ -273,33 +290,42 @@ function LiveCamera({ onCode }: { onCode: (code: string) => string | null }) {
   }
 
   return (
-    <div className="stack">
-      <div className="camera" hidden={!running}>
-        <video ref={videoRef} playsInline muted aria-label="Camera" />
-        <div className={`guide ${last ? 'hit' : ''}`} aria-hidden />
+    <div className="flex flex-col gap-3">
+      {/* Inline-block so the guide box sits on the picture whatever its shape */}
+      <div className="relative inline-block max-w-full self-start overflow-hidden rounded-xl bg-black leading-[0] shadow-md ring-1 ring-black/10 [&[hidden]]:hidden" hidden={!running}>
+        <video ref={videoRef} playsInline muted aria-label="Camera" className="block max-h-[55vh] max-w-full" />
+        {/* The part of the frame that's searched (readFrame in src/lib/barcode-reader.ts): 90% wide, 50% high, centred */}
+        <div
+          className={cn(
+            'absolute inset-x-[5%] inset-y-1/4 rounded-lg border-2 shadow-[0_0_0_100vmax_rgb(0_0_0/0.35)] transition-colors duration-200',
+            last ? 'border-[#3ddc84]' : 'border-white/85',
+          )}
+          aria-hidden
+        />
         {last && (
-          <div className="camera-flash" role="status">
+          <div
+            className="camera-flash absolute bottom-3 left-1/2 -translate-x-1/2 animate-in rounded-full bg-black/75 px-3 py-1 font-mono text-sm leading-normal whitespace-nowrap text-white zoom-in-95 fade-in"
+            role="status"
+          >
             ✓ {last}
           </div>
         )}
       </div>
-      <div className="row">
+      <div className="flex flex-wrap items-center gap-3">
         {running ? (
-          <button type="button" onClick={() => stopRef.current()}>
+          <Button type="button" variant="outline" onClick={() => stopRef.current()}>
+            <CameraOff />
             Stop camera
-          </button>
+          </Button>
         ) : (
-          <button type="button" className="primary" onClick={start} disabled={starting}>
+          <Button type="button" onClick={start} disabled={starting}>
+            {starting ? <Spinner /> : <Camera />}
             {starting ? 'Starting camera…' : 'Start camera'}
-          </button>
+          </Button>
         )}
-        {running && <span className="muted">Hold each barcode inside the box. It beeps when it's read.</span>}
+        {running && <span className="text-sm text-muted-foreground">Hold each barcode inside the box. It beeps when it's read.</span>}
       </div>
-      {error && (
-        <div className="error" role="alert">
-          {error}
-        </div>
-      )}
+      {error && <ErrorText role="alert">{error}</ErrorText>}
     </div>
   )
 }
@@ -360,38 +386,44 @@ function ScanEntry({ entry, status, onChange, onRetry }: { entry: Entry; status:
   }
 
   let body
-  if (entry.state === 'looking') body = <span className="muted">Looking up…</span>
-  else if (entry.state === 'failed')
+  let icon: { Icon: LucideIcon; className: string } | 'spinner' = 'spinner'
+  if (entry.state === 'looking') body = <span className="text-sm text-muted-foreground">Looking up…</span>
+  else if (entry.state === 'failed') {
+    icon = { Icon: CircleX, className: 'text-destructive' }
     body = (
       <>
-        <span className="error">Couldn't look it up: {entry.error}</span>
-        <button type="button" className="small" onClick={onRetry}>
+        <span className="text-sm text-destructive">Couldn't look it up: {entry.error}</span>
+        <Button type="button" size="sm" variant="outline" onClick={onRetry}>
           Try again
-        </button>
+        </Button>
       </>
     )
-  else if (entry.state === 'undone' && result?.state === 'added') body = <span className="muted">Taken off the list again: {names(result.added)}</span>
-  else if (result?.state === 'added')
+  } else if (entry.state === 'undone' && result?.state === 'added') {
+    icon = { Icon: Undo2, className: 'text-muted-foreground' }
+    body = <span className="text-sm text-muted-foreground">Taken off the list again: {names(result.added)}</span>
+  } else if (result?.state === 'added') {
+    icon = result.added.length ? { Icon: ListPlus, className: 'text-success' } : { Icon: Info, className: 'text-primary' }
     body = (
       <>
-        <span>
+        <span className="min-w-0 text-sm">
           {result.added.length > 0 && (
-            <span className="ok">
+            <span className="font-medium text-success">
               ✓ Added {names(result.added)}
               {result.added[0].format && ` · ${FORMAT_LABEL[result.added[0].format]}`}
             </span>
           )}
           {result.skipped.map((s) => (
-            <div key={s.name} className="muted">
+            <div key={s.name} className="text-muted-foreground">
               {s.reason}
             </div>
           ))}
-          {result.release && <div className="muted">TheDiscDB release: {result.release}</div>}
+          {result.release && <div className="text-xs text-muted-foreground">TheDiscDB release: {result.release}</div>}
         </span>
         {result.added.length > 0 && (
-          <button
+          <Button
             type="button"
-            className="small"
+            size="sm"
+            variant="ghost"
             disabled={busy}
             aria-label={`Undo adding ${names(result.added)}`}
             onClick={() =>
@@ -401,14 +433,17 @@ function ScanEntry({ entry, status, onChange, onRetry }: { entry: Entry; status:
               })
             }
           >
+            <Undo2 />
             Undo
-          </button>
+          </Button>
         )}
       </>
     )
-  else if (result?.state === 'on_list')
-    body = <span className="muted">Already on the list: {result.items.map((i) => `${displayName(i)} (${STATUS_LABEL[i.status]})`).join(', ')}</span>
-  else if (result?.state === 'not_found')
+  } else if (result?.state === 'on_list') {
+    icon = { Icon: Info, className: 'text-primary' }
+    body = <span className="text-sm text-muted-foreground">Already on the list: {result.items.map((i) => `${displayName(i)} (${STATUS_LABEL[i.status]})`).join(', ')}</span>
+  } else if (result?.state === 'not_found') {
+    icon = { Icon: CircleHelp, className: 'text-amber-500' }
     body = (
       <NotFound
         code={code}
@@ -419,17 +454,19 @@ function ScanEntry({ entry, status, onChange, onRetry }: { entry: Entry; status:
         }}
       />
     )
+  }
 
   return (
-    <li>
-      <span className="code">{code}</span>
-      <div className="row" style={{ flex: 1, justifyContent: 'space-between', minWidth: 0, alignSelf: 'stretch' }}>
-        {body}
-      </div>
+    <li className="flex animate-in flex-wrap items-start gap-x-3 gap-y-1.5 bg-card px-3.5 py-3 fade-in slide-in-from-top-1 max-[520px]:flex-col">
+      <span className="flex min-w-[9.5rem] items-center gap-2 pt-1">
+        {icon === 'spinner' ? <Spinner className="text-muted-foreground" /> : <icon.Icon className={cn('size-4 shrink-0', icon.className)} aria-hidden />}
+        <span className="font-mono text-sm text-muted-foreground">{code}</span>
+      </span>
+      <div className="flex min-w-0 flex-1 flex-wrap items-center justify-between gap-2 self-stretch">{body}</div>
       {error && (
-        <div className="error" role="alert">
+        <ErrorText role="alert" className="basis-full">
           {error}
-        </div>
+        </ErrorText>
       )}
     </li>
   )
@@ -457,10 +494,10 @@ function NotFound({ code, status, onAdd }: { code: string; status: ScanStatus; o
     }
   }
   return (
-    <div className="stack" style={{ flex: 1, gap: '0.3rem' }}>
-      <span className="muted">Not in TheDiscDB. What is it?</span>
-      <div className="row">
-        <input
+    <div className="flex min-w-0 flex-1 flex-col gap-1.5">
+      <span className="text-sm text-muted-foreground">Not in TheDiscDB. What is it?</span>
+      <div className="flex flex-wrap items-center gap-2">
+        <Input
           aria-label={`Title for barcode ${code}`}
           value={text}
           onChange={(e) => setText(e.target.value)}
@@ -470,21 +507,17 @@ function NotFound({ code, status, onAdd }: { code: string; status: ScanStatus; o
             void add()
           }}
           placeholder="Title (Year)"
-          style={{ flex: '1 1 160px', minWidth: 0 }}
+          className="h-8 min-w-0 flex-[1_1_160px]"
         />
-        <select aria-label={`Type for barcode ${code}`} value={kind} onChange={(e) => setKind(e.target.value as TrackerKind)}>
-          <option value="movie">Movie</option>
-          <option value="tv">TV</option>
-        </select>
-        <button type="button" className="small primary" disabled={adding || !text.trim()} onClick={() => void add()}>
+        <NativeSelect size="sm" aria-label={`Type for barcode ${code}`} value={kind} onChange={(e) => setKind(e.target.value as TrackerKind)}>
+          <NativeSelectOption value="movie">Movie</NativeSelectOption>
+          <NativeSelectOption value="tv">TV</NativeSelectOption>
+        </NativeSelect>
+        <Button type="button" size="sm" disabled={adding || !text.trim()} onClick={() => void add()}>
           Add
-        </button>
+        </Button>
       </div>
-      {error && (
-        <div className="error" role="alert">
-          {error}
-        </div>
-      )}
+      {error && <ErrorText role="alert">{error}</ErrorText>}
     </div>
   )
 }
