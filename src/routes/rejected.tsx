@@ -1,5 +1,9 @@
 import { useState } from 'react'
 import { createFileRoute, useRouter } from '@tanstack/react-router'
+import { ArchiveRestore, Ban, FolderX, Sparkles, Trash2 } from 'lucide-react'
+import { toast } from 'sonner'
+import { EmptyState, Notice, PageHeader } from '~/components/app'
+import { Button } from '~/components/ui/button'
 import { errorText } from '~/lib/hooks'
 import { formatSize } from '~/lib/media'
 import { deleteRejected, listRejected, restoreRejected } from '~/server/fns'
@@ -14,10 +18,11 @@ function Rejected() {
   const router = useRouter()
   const [error, setError] = useState('')
   const [confirming, setConfirming] = useState<string | null>(null)
-  const act = async (f: () => Promise<unknown>) => {
+  const act = async (f: () => Promise<unknown>, done: string) => {
     setError('')
     try {
       await f()
+      toast.success(done)
       await router.invalidate()
     } catch (e) {
       setError(errorText(e))
@@ -26,48 +31,69 @@ function Rejected() {
   const total = items.reduce((n, i) => n + i.size, 0)
   return (
     <>
-      <h1>Rejected</h1>
-      <p className="muted">
-        Rejected rips and leftovers (such as "play all" titles) wait here. Restore one to review it again, or delete it for good. {items.length > 0 && `Total: ${formatSize(total)}.`}
-      </p>
-      {error && <div className="banner bad">{error}</div>}
-      {!items.length && <p className="muted">Nothing here.</p>}
-      <table>
-        <tbody>
+      <PageHeader
+        title="Rejected"
+        icon={Ban}
+        description="Rejected rips and leftovers (such as &quot;play all&quot; titles) wait here. Restore one to review it again, or delete it for good."
+        actions={
+          items.length > 0 && (
+            <span className="rounded-full border bg-card px-3 py-1 text-sm text-muted-foreground tabular-nums">
+              {items.length} item{items.length === 1 ? '' : 's'} · <span className="font-medium text-foreground">{formatSize(total)}</span>
+            </span>
+          )
+        }
+      />
+      {error && (
+        <Notice tone="bad" className="mb-4">
+          {error}
+        </Notice>
+      )}
+      {!items.length ? (
+        <EmptyState icon={Sparkles} title="Nothing here">
+          Rips you reject, and titles you mark as not wanted, wait here until you delete or restore them.
+        </EmptyState>
+      ) : (
+        <ul className="divide-y overflow-hidden rounded-xl border bg-card shadow-xs">
           {items.map((i) => (
-            <tr key={i.name}>
-              <td>
-                <strong>{i.name}</strong>
-                {i.origin && <div className="muted">from {i.origin}</div>}
-              </td>
-              <td className="num">{formatSize(i.size)}</td>
-              <td className="num muted">{new Date(i.modified).toLocaleDateString()}</td>
-              <td>
-                <div className="row">
-                  <button className="small" onClick={() => act(() => restoreRejected({ data: { name: i.name } }))}>
-                    Restore
-                  </button>
-                  {confirming === i.name ? (
-                    <>
-                      <span className="error">Delete permanently? This can't be undone.</span>
-                      <button className="small danger" onClick={() => act(() => deleteRejected({ data: { name: i.name } }))}>
-                        Yes, delete
-                      </button>
-                      <button className="small" onClick={() => setConfirming(null)}>
-                        Cancel
-                      </button>
-                    </>
-                  ) : (
-                    <button className="small danger" onClick={() => setConfirming(i.name)}>
-                      Delete
-                    </button>
-                  )}
+            <li key={i.name} className="flex flex-wrap items-center gap-x-4 gap-y-3 px-4 py-3.5 transition-colors hover:bg-muted/40 sm:px-5">
+              <span className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-muted text-muted-foreground">
+                <FolderX className="size-4.5" />
+              </span>
+              <div className="min-w-0 flex-1 basis-56">
+                <div className="font-medium break-words">{i.name}</div>
+                <div className="mt-0.5 text-xs text-muted-foreground tabular-nums">
+                  {formatSize(i.size)} · {new Date(i.modified).toLocaleDateString()}
+                  {i.origin && ` · from ${i.origin}`}
                 </div>
-              </td>
-            </tr>
+              </div>
+              <div className="flex flex-wrap items-center justify-end gap-2">
+                {confirming === i.name ? (
+                  <>
+                    <span className="text-sm font-medium text-destructive">Delete permanently? This can't be undone.</span>
+                    <Button size="sm" variant="destructive" onClick={() => act(() => deleteRejected({ data: { name: i.name } }), `Deleted ${i.name}`)}>
+                      Yes, delete
+                    </Button>
+                    <Button size="sm" variant="outline" onClick={() => setConfirming(null)}>
+                      Cancel
+                    </Button>
+                  </>
+                ) : (
+                  <>
+                    <Button size="sm" variant="outline" onClick={() => act(() => restoreRejected({ data: { name: i.name } }), `Restored ${i.name}: it's back in the queue`)}>
+                      <ArchiveRestore />
+                      Restore
+                    </Button>
+                    <Button size="sm" variant="ghost" className="text-destructive hover:bg-danger-soft hover:text-destructive" onClick={() => setConfirming(i.name)}>
+                      <Trash2 />
+                      Delete
+                    </Button>
+                  </>
+                )}
+              </div>
+            </li>
           ))}
-        </tbody>
-      </table>
+        </ul>
+      )}
     </>
   )
 }
