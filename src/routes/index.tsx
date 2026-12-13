@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react'
 import { Link, createFileRoute, useRouter } from '@tanstack/react-router'
-import { ChevronRight, CircleHelp, Disc3, Film, FolderClock, Inbox, Music, PartyPopper, PenLine, Trash2, Tv, type LucideIcon } from 'lucide-react'
+import { ChevronRight, CircleHelp, Disc3, Film, FolderClock, Gamepad2, Inbox, Music, PartyPopper, PenLine, Trash2, Tv, type LucideIcon } from 'lucide-react'
 import { toast } from 'sonner'
 import { EmptyState, ErrorText, Mono, Notice, PageHeader, Section, SectionHeading } from '~/components/app'
 import { WriteMeter } from '~/components/WriteMeter'
@@ -8,6 +8,7 @@ import { Badge } from '~/components/ui/badge'
 import { Button } from '~/components/ui/button'
 import { errorText, useElapsed, useGrowthRates } from '~/lib/hooks'
 import { formatSize } from '~/lib/media'
+import { PLATFORM_LABEL } from '~/lib/ps2'
 import { cn } from '~/lib/utils'
 import { deleteArmLeftover, getQueue } from '~/server/fns'
 import { ExternalLink } from './__root'
@@ -31,12 +32,16 @@ function Queue() {
 
   const readyVideos = q.videos.filter((v) => v.settled)
   const readyAlbums = q.albums.filter((a) => a.settled)
+  const readyGames = q.games.filter((g) => g.settled)
   const arriving = [
     ...q.videos.filter((v) => !v.settled).map((v) => ({ key: `v:${v.id}`, title: v.name, badge: KIND_LABEL[v.kind], icon: KIND_ICON[v.kind], warn: v.kind === 'unidentified', activity: v })),
     ...q.albums.filter((a) => !a.settled).map((a) => ({ key: `a:${a.id}`, title: a.rel, badge: 'Music', icon: Music, warn: false, activity: a })),
+    ...q.games
+      .filter((g) => !g.settled)
+      .map((g) => ({ key: `g:${g.id}`, title: g.name, badge: PLATFORM_LABEL[g.platform], icon: Gamepad2, warn: g.platform !== 'ps2', activity: g })),
   ]
   const work = q.work.map((w) => ({ key: workKey(w.id), activity: w }))
-  const readyCount = readyVideos.length + readyAlbums.length
+  const readyCount = readyVideos.length + readyAlbums.length + readyGames.length
 
   // Sizes from consecutive polls give the write speed; the countdown ticks every second in between
   const receivedAt = useMemo(() => Date.now(), [q])
@@ -189,6 +194,23 @@ function Queue() {
         ))}
       </div>
 
+      {readyGames.length > 0 && (
+        <h3 className="mt-6 mb-3 flex items-center gap-2 font-semibold">
+          <Gamepad2 className="size-4 text-muted-foreground" />
+          Games
+        </h3>
+      )}
+      <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+        {readyGames.map((g) => (
+          <ReviewCard key={g.id} to="/game/$id" id={g.id} icon={Gamepad2} title={g.name}>
+            <KindBadge warn={g.platform !== 'ps2'}>{PLATFORM_LABEL[g.platform]}</KindBadge>
+            <span>
+              {g.serial ?? 'no serial'} · {formatSize(g.isoSize)}
+            </span>
+          </ReviewCard>
+        ))}
+      </div>
+
       {q.rejectedCount > 0 && (
         <p className="mt-8 text-sm text-muted-foreground">
           <Link to="/rejected" className="font-medium text-primary hover:underline">
@@ -223,7 +245,7 @@ function KindBadge({ warn, children }: { warn: boolean; children: string }) {
 }
 
 /** A rip ready for review: the whole card opens it. */
-function ReviewCard({ to, id, icon, title, children }: { to: '/video/$id' | '/music/$id'; id: string; icon: LucideIcon; title: string; children: React.ReactNode }) {
+function ReviewCard({ to, id, icon, title, children }: { to: '/video/$id' | '/music/$id' | '/game/$id'; id: string; icon: LucideIcon; title: string; children: React.ReactNode }) {
   return (
     <Link
       to={to}

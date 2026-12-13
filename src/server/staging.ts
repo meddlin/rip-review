@@ -36,7 +36,7 @@ export type AlbumRip = Activity & {
 }
 
 /** One pass over a folder: its files, total size, newest change and the file that changed last. */
-async function scanFolder(dir: string) {
+export async function scanFolder(dir: string) {
   let modified = 0
   try {
     modified = (await fs.stat(dir)).mtimeMs
@@ -64,7 +64,7 @@ async function scanFolder(dir: string) {
 }
 
 export const settleMs = () => config.settleMinutes * 60_000
-const isSettled = (mtime: number) => Date.now() - mtime > settleMs()
+export const isSettled = (mtime: number) => Date.now() - mtime > settleMs()
 
 export async function listVideoRips(): Promise<VideoRip[]> {
   const out: VideoRip[] = []

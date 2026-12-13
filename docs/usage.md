@@ -18,7 +18,7 @@ rip-review can sit on the home screen like an app, opening full screen without S
 - **Ripping now:** what ARM is working on. If the disc looks like something you already have (same title on the NAS, or the same disc label saved before), it's flagged with a link to the job in ARM so you can abandon it before it finishes.
 - **In ARM's working folders:** shown when ARM's `raw` or `transcode` folder has anything in it. While MakeMKV (or HandBrake) is writing there, each entry shows the file it's writing and its speed. A rip that was abandoned or failed partway leaves its files there for good (and keeps ARM looking busy); **Delete** removes one permanently, after you confirm. Deleting is off while ARM is still writing anything in those folders, so a rip or transcode in progress can't be broken.
 - **Still being written:** rips in staging that changed in the last 10 minutes (`SETTLE_MINUTES`). Each shows the file being written and its speed, or, once it stops changing, a countdown until it's ready for review. They're on the ripper's disk, not the NAS.
-- **Waiting for review:** movie, TV, unidentified and music rips. Click one to review it. A rip stays here until you save or reject it.
+- **Waiting for review:** movie, TV, unidentified, music and game rips. Click one to review it. A rip stays here until you save or reject it.
 - Copies to the NAS and music imports run in the background; progress shows in the bottom-right corner. A copy to the NAS shows how much has been copied, the speed and the time left.
 
 ## Movies and TV
@@ -71,6 +71,16 @@ The picture is streamed to the browser, so it's choppy; it's for finding your wa
 - Paste a musicbrainz.org release URL to use a specific release, or **Use the rip's own tags** to keep what abcde wrote.
 - **Import** tags the files, fetches cover art and a genre, files the FLACs and builds the MP3 copy.
 - **Hard album?** Click **Open in Picard** (if you run Picard; see [deploy.md](deploy.md#picard-optional)), match and save it there (the staging folder is `/storage`), then **Re-read tags**: rip-review sees the release Picard chose and selects it.
+
+## Games (PlayStation 2)
+
+ARM doesn't know about games: a PlayStation 2 DVD has no video folder, so ARM treats it as a data disc and copies the whole disc into one `.iso` file (in `unidentified/`). That copy is exactly what emulators such as PCSX2 play. rip-review spots it by the `SYSTEM.CNF` file on the disc, which names the game's serial (e.g. `SCUS-97113`), and lists it under **Games** instead of with the videos.
+
+- **Check against redump:** [redump.org](http://redump.org) lists the exact size and checksum of a verified copy of every PlayStation 2 disc. **Check against redump** reads the whole image (a minute or two; progress shows in the bottom-right corner) and compares it. A match means the copy is perfect, and fills in the disc's name, such as `Shadow of the Colossus (USA)`. Before you check, a disc in the list with the same size is offered as a likely match. rip-review downloads redump's list the first time it's needed and refreshes it every 30 days.
+- **No match** means the copy differs from every verified one. If redump lists a disc of the same size, the copy almost certainly has read errors: clean the disc and rip it again. If nothing has that size, the disc may be missing from redump's list (**Look up … on redump.org** searches it by serial). You can still save it under a name you type.
+- **Save game** copies the image to the games share as `ps2/<Name>.iso` (`GAMES_DIR`, `/mnt/nas/games` by default). That's the layout RetroArch, PCSX2 and [RomM](https://romm.app) look for. It never overwrites a game that's already there. Saving needs a games share: add `games` under `nas_shares` in `host/settings.yml` and run `./setup.sh` again.
+- **PlayStation (PS1) discs:** ARM copies a PS1 CD the same way, but a plain data copy loses the CD's XA audio and video sectors, and a PS1 disc with CD audio tracks is ripped by ARM as a music CD instead. These copies don't play properly, so rip-review shows them with a warning and only lets you reject them. PS1 needs a raw BIN/CUE rip, which isn't supported yet.
+- **PlayStation 2 games on CD** (blue-bottomed discs, about a quarter of redump's list): redump keeps these as raw BIN/CUE images, 2352 bytes per sector, while ARM's copy has the 2048 bytes of game data in each. So the checksums can never match, and there's nothing to check. Instead, rip-review compares the length: an ISO with the same number of sectors as a redump CD game is shown as that game, and named after it. ARM's copy only finishes if every sector read without error. PCSX2 plays these ISOs. A PS2 CD with audio tracks is ripped by ARM as a music CD, like a PS1 disc with them.
 
 ## Library: fixing things later
 
