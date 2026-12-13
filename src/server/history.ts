@@ -3,7 +3,7 @@ import { stateDb } from './db'
 
 export type SaveRecord = {
   id: number
-  kind: 'movie' | 'tv' | 'music'
+  kind: 'movie' | 'tv' | 'music' | 'game'
   label: string | null
   title: string
   year: string

@@ -3,6 +3,7 @@ import { Link, createFileRoute, useRouter } from '@tanstack/react-router'
 import { WriteMeter } from '~/components/WriteMeter'
 import { errorText, useElapsed, useGrowthRates } from '~/lib/hooks'
 import { formatSize } from '~/lib/media'
+import { PLATFORM_LABEL } from '~/lib/ps2'
 import { deleteArmLeftover, getQueue } from '~/server/fns'
 import { ExternalLink } from './__root'
 
@@ -24,9 +25,11 @@ function Queue() {
 
   const readyVideos = q.videos.filter((v) => v.settled)
   const readyAlbums = q.albums.filter((a) => a.settled)
+  const readyGames = q.games.filter((g) => g.settled)
   const arriving = [
     ...q.videos.filter((v) => !v.settled).map((v) => ({ key: `v:${v.id}`, title: v.name, badge: KIND_LABEL[v.kind], warn: v.kind === 'unidentified', activity: v })),
     ...q.albums.filter((a) => !a.settled).map((a) => ({ key: `a:${a.id}`, title: a.rel, badge: 'Music', warn: false, activity: a })),
+    ...q.games.filter((g) => !g.settled).map((g) => ({ key: `g:${g.id}`, title: g.name, badge: PLATFORM_LABEL[g.platform], warn: g.platform !== 'ps2', activity: g })),
   ]
   const work = q.work.map((w) => ({ key: workKey(w.id), activity: w }))
 
@@ -79,7 +82,7 @@ function Queue() {
       {q.work.length > 0 && <ArmLeftovers items={q.work} armActive={q.arm.jobs.length > 0} rates={rates} elapsed={elapsed} />}
 
       <h2>Waiting for review</h2>
-      {readyVideos.length + readyAlbums.length + arriving.length === 0 && <p className="muted">Nothing to review.</p>}
+      {readyVideos.length + readyAlbums.length + readyGames.length + arriving.length === 0 && <p className="muted">Nothing to review.</p>}
 
       {arriving.length > 0 && (
         <>
@@ -123,6 +126,21 @@ function Queue() {
           <Link key={a.id} to="/music/$id" params={{ id: a.id }} className="card">
             <span className="title">{a.rel}</span>
             <span className="muted">{a.trackCount} track(s)</span>
+          </Link>
+        ))}
+      </div>
+
+      {readyGames.length > 0 && <h3>Games</h3>}
+      <div className="grid">
+        {readyGames.map((g) => (
+          <Link key={g.id} to="/game/$id" params={{ id: g.id }} className="card">
+            <span className="title">{g.name}</span>
+            <span className="row">
+              <span className={`badge ${g.platform === 'ps2' ? '' : 'warn'}`}>{PLATFORM_LABEL[g.platform]}</span>
+              <span className="muted">
+                {g.serial ?? 'no serial'} · {formatSize(g.isoSize)}
+              </span>
+            </span>
           </Link>
         ))}
       </div>
