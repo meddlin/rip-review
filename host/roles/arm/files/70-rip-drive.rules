@@ -1,0 +1,16 @@
+# Installed by rip-review's setup.sh (host/roles/arm). Matches real optical drives, not a VM's
+# virtual CD drive (Proxmox/QEMU, VirtualBox, VMware, Hyper-V).
+#
+# 1. A fixed name, /dev/rip-drive, whatever /dev/srN the kernel gave the drive this time. The disc
+#    viewer opens the drive by this name. With several drives it points at the last one plugged in.
+# 2. Each time a drive is plugged in, start rip-drive-replug@srN.service, which restarts ARM and
+#    the disc viewer if they can't see the drive (see /usr/local/sbin/rip-drive-replug).
+SUBSYSTEM!="block", GOTO="rip_drive_end"
+KERNEL!="sr[0-9]*", GOTO="rip_drive_end"
+ENV{ID_CDROM}!="1", GOTO="rip_drive_end"
+ENV{ID_VENDOR}=="QEMU|VBOX|NECVMWar|Msft", GOTO="rip_drive_end"
+
+SYMLINK+="rip-drive"
+ACTION=="add", TAG+="systemd", ENV{SYSTEMD_WANTS}+="rip-drive-replug@%k.service"
+
+LABEL="rip_drive_end"

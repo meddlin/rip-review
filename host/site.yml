@@ -45,6 +45,14 @@
           }}
       tags: always
 
+    - name: Note that arm_drives is no longer used
+      ansible.builtin.debug:
+        msg: >-
+          arm_drives in settings.yml is no longer used: ARM uses every optical drive on the VM, under
+          whatever /dev/srN it has, and the disc viewer uses /dev/rip-drive. You can delete it.
+      when: arm_drives is defined
+      tags: always
+
     - name: Warn when rip-review has no password
       ansible.builtin.debug:
         msg: "app_password is empty: anyone on your network can use rip-review. Set it in settings.yml and re-run to add a sign-in."
@@ -78,8 +86,8 @@
           {% if rip_review_disc_viewer | default(false) %}  - Disc viewer, for Blu-ray menus: put a KEYDB.cfg in {{ arm_home }}/disc-viewer/aacs/
               (DVDs need nothing). See docs/deploy.md, "Disc viewer".
           {% endif %}
-          {% if arm_present_drives is defined and arm_present_drives | length == 0 %}  ! No optical drive was found on the VM. Pass the USB drive through,
-              then re-run: ./setup.sh --tags arm
+          {% if arm_drive is defined and not arm_drive.stat.exists %}  ! No optical drive was found on the VM. Pass the USB drive through;
+              ARM picks it up by itself. Re-run ./setup.sh to turn on the disc viewer.
           {% endif %}
           Then insert a disc; it shows up in rip-review's queue about 10 minutes after ARM ejects it.
       tags: always

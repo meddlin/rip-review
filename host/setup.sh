@@ -49,8 +49,8 @@ fi
 if [ ${#created[@]} -gt 0 ]; then
   echo "  Created ${created[*]} in $(pwd). Fill in:"
   todo "inventory.ini: the VM's address (ansible_host) and your login user on it (ansible_user)."
-  todo "settings.yml: the four NAS shares (nas_shares), app_password, tmdb_api_key, timezone,"
-  echo "    and the optical drive if it isn't /dev/sr0. Every setting is explained in the file."
+  todo "settings.yml: the four NAS shares (nas_shares), app_password, tmdb_api_key and timezone."
+  echo "    Every setting is explained in the file."
   echo
   before_you_start
   echo

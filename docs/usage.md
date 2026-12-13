@@ -201,6 +201,7 @@ sudo docker exec -it rip-review review-rips sync
 | Nothing appears in the queue | Rips appear 10 minutes after ARM stops writing them. Check ARM stages them in `/home/arm/media/completed` and `/home/arm/music` (see [deploy.md](deploy.md#what-the-host-needs)) |
 | Saving fails with "permission denied" | UID 1001 can't write to that NAS share, or something under `/home/arm` isn't owned by `arm` |
 | An abandoned rip left files on the VM | Delete them on the Queue page under **In ARM's working folders** |
+| ARM does nothing when a disc goes in, after the drive was unplugged | On a VM set up with `setup.sh`, ARM restarts by itself a few seconds after the drive is plugged back in (`journalctl -u 'rip-drive-replug@*'` on the VM shows it; re-run `setup.sh` if the VM predates that). Check the VM sees the drive: `lsscsi -g`. Otherwise `sudo docker restart arm-rippers disc-viewer`. See [deploy.md](deploy.md#when-the-drive-is-unplugged) |
 | A disc rips as UNIDENTIFIED | Normal for some discs. Set the title during review |
 | "MusicBrainz is busy (rate limited)" | MusicBrainz allows about one request per second. Wait a minute and search again |
 | beets finds no good match (terminal) | Use `E` to search by name, or `I` with the release URL from musicbrainz.org |

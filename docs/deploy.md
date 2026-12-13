@@ -62,7 +62,7 @@ cd rip-review/host
    | `base` | Installs qemu-guest-agent, lsscsi, python3. Sets the timezone. Creates the `arm` user and group (UID/GID 1001, in `cdrom` and `video`, no password login) |
    | `nas` | Installs the NFS or SMB client, mounts the four shares at `/mnt/nas/...` and adds them to `/etc/fstab` (`nofail`), then checks the `arm` user can write to each one. Installs `nas-watchdog.timer`, which every minute remounts a share that has gone stale and mounts one that isn't mounted (the NAS was down at boot). Its log: `journalctl -u nas-watchdog`. To unmount a share on purpose, first run `sudo systemctl stop nas-watchdog.timer` |
    | `docker` | Installs Docker Engine and the compose plugin from Docker's apt repository |
-   | `arm` | Creates ARM's folders under `/home/arm`, writes `/opt/arm-docker/compose.yml` and starts ARM, then sets the ARM and abcde settings listed above (plus the metadata provider and API key, manual-wait time, `extras` folder name, eject when done). `arm_skip_transcode` (default `true`) sets `SKIP_TRANSCODE` |
+   | `arm` | Creates ARM's folders under `/home/arm`, writes `/opt/arm-docker/compose.yml` and starts ARM, installs the [drive hook](#when-the-drive-is-unplugged), then sets the ARM and abcde settings listed above (plus the metadata provider and API key, manual-wait time, `extras` folder name, eject when done). `arm_skip_transcode` (default `true`) sets `SKIP_TRANSCODE` |
    | `rip_review` | Copies `deploy/` to `/opt/rip-review`, creates `.env` from `.env.example` on the first run and writes your settings into it, and starts rip-review (and Picard, if `picard_enabled`) |
 
 4. **At the end** it prints the addresses and what's left to do by hand: change ARM's `admin` / `password` login, and turn off renaming in Picard. If no optical drive was found, it says so.
@@ -100,7 +100,7 @@ VLC in the browser, showing the disc in the drive with its menus, to see which m
 
 By hand: add `disc-viewer` to `COMPOSE_PROFILES` in `.env` (`COMPOSE_PROFILES=picard,disc-viewer` with Picard), uncomment `DISC_VIEWER_PUBLIC_PORT=5810`, and check two settings:
 
-- `DISC_DEVICE`: the drive (default `/dev/sr0`, the one ARM uses).
+- `DISC_DEVICE`: the drive (default `/dev/sr0`). `setup.sh` sets `/dev/rip-drive`, a name that stays the same when the drive is plugged in again (see [below](#when-the-drive-is-unplugged)).
 - `CDROM_GID`: the group ID that may open the drive, from `getent group cdrom` (`cdrom:x:24:`, so `24`, the default on Debian and Ubuntu).
 
 Then `sudo docker compose up -d`. rip-review then shows a **Disc** link. The viewer has no sign-in of its own: anyone on your network can open it, as with Picard.
@@ -110,6 +110,19 @@ Then `sudo docker compose up -d`. rip-review then shows a **Disc** link. The vie
 **Blu-rays** need a keys file. VLC (libaacs) can't decrypt a Blu-ray without the disc's key, and keeps the keys in a `KEYDB.cfg` file; community-maintained key databases publish one. Put it at `DISC_VIEWER_CONFIG_DIR/aacs/KEYDB.cfg` (default `/home/arm/disc-viewer/aacs/KEYDB.cfg`), readable by the arm user. It's read each time a disc is opened, so a newer file needs no restart. Whether you may use one depends on where you live, as with libdvdcss and MakeMKV. When a Blu-ray goes in, the viewer's log says what libbluray found (`sudo docker compose logs disc-viewer`): whether the disc uses AACS and the key was found, and whether it has a Java (BD-J) menu.
 
 **4K UHD** isn't supported in practice: see the [user guide](usage.md#the-discs-own-menu-disc-viewer).
+
+### When the drive is unplugged
+
+A container only has the device files that existed when it started. Unplug the drive and plug it back in, and Linux makes a new device file for it, often under a new name (`/dev/sr1` comes back as `/dev/sr2`, because ARM still had the old one open). Until ARM and the disc viewer restart, they can't see the drive: ARM's log shows nothing when a disc goes in.
+
+On a VM set up with `setup.sh`, this fixes itself within a few seconds of plugging the drive in. The `arm` part installs:
+
+- **`/etc/udev/rules.d/70-rip-drive.rules`**: for a real optical drive (not the VM's own virtual CD drive), adds the fixed name `/dev/rip-drive`, and each time one is plugged in starts `rip-drive-replug@srN.service`.
+- **`/usr/local/sbin/rip-drive-replug`**: restarts ARM and the disc viewer if they don't have the drive's new device file. It leaves alone a container that already has it, and one you stopped on purpose; it starts one that failed to start because the drive was missing. Its log: `journalctl -u 'rip-drive-replug@*'`.
+
+ARM gets every drive because it runs privileged, under whatever `/dev/srN` each has, so it needs no drive setting. The disc viewer uses `/dev/rip-drive`; with several drives that's the one plugged in last.
+
+Without `setup.sh`, restart them by hand after plugging the drive in: `sudo docker restart arm-rippers disc-viewer`. ARM may list the drive under its new name in **Settings → Drives**; set its **Drive Mode** there again if you changed it.
 
 ## Update
 

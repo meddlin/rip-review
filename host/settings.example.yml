@@ -35,13 +35,11 @@ musicbrainz_contact: ""
 # MusicBrainz Picard in the browser (port 5800), for hard-to-match albums.
 picard_enabled: true
 # VLC in the browser (port 5810) showing the disc in the drive with its menus, to see which menu
-# item is which ripped title. Runs only if the drive (first of arm_drives) is on the VM.
+# item is which ripped title. Runs only if there is an optical drive on the VM.
 # Blu-rays also need a keys file: see docs/deploy.md#disc-viewer-optional
 disc_viewer_enabled: true
 
 # --- ARM ------------------------------------------------------------------------------------
-# Optical drives to give ARM. On the VM, `lsscsi -g` lists them (the /dev/sr* column).
-arm_drives: [/dev/sr0]
 # true: keep MakeMKV's .mkv files exactly as ripped (no re-encoding, full quality, 4K stays 4K;
 #       a Blu-ray is roughly 20-50 GB, a 4K UHD 50-100 GB).
 # false: re-encode with HandBrake (ARM's default presets scale Blu-rays and 4K UHDs down to
