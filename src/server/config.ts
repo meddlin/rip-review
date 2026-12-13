@@ -21,6 +21,7 @@ export const config = {
   musicMp3Dir: env('MUSIC_MP3_DIR', '/mnt/nas/music'),
   moviesDir: env('MOVIES_DIR', '/mnt/nas/movies'),
   tvDir: env('TV_DIR', '/mnt/nas/tv'),
+  gamesDir: env('GAMES_DIR', '/mnt/nas/games'), // PlayStation 2 ISOs go in its ps2 folder
   requireNetworkMount: bool('REQUIRE_NETWORK_MOUNT', true),
 
   // A rip counts as finished once nothing in it changed for this long
@@ -36,6 +37,8 @@ export const config = {
   picardPort: num('PICARD_PUBLIC_PORT', 0), // 0 = Picard not installed
   discViewerPort: num('DISC_VIEWER_PUBLIC_PORT', 0), // 0 = disc viewer not installed
   musicbrainzContact: env('MUSICBRAINZ_CONTACT'),
+  // redump.org's list of verified PlayStation 2 discs (a zip holding a .dat), for checking game rips
+  redumpPs2Url: env('REDUMP_PS2_DAT_URL', 'http://redump.org/datfile/ps2/'),
 
   appPassword: env('APP_PASSWORD'),
   sessionSecret: env('SESSION_SECRET'),

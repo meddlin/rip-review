@@ -34,11 +34,16 @@ nas_paths:
   music_mp3: /mnt/nas/music
   movies: /mnt/nas/movies
   tv: /mnt/nas/tv
-nas_mounts:
-  - { src: "{{ nas_shares.music_flac }}", path: "{{ nas_paths.music_flac }}" }
-  - { src: "{{ nas_shares.music_mp3 }}", path: "{{ nas_paths.music_mp3 }}" }
-  - { src: "{{ nas_shares.movies }}", path: "{{ nas_paths.movies }}" }
-  - { src: "{{ nas_shares.tv }}", path: "{{ nas_paths.tv }}" }
+  games: /mnt/nas/games
+# The four media shares, plus the games share when nas_shares has one (it's optional)
+nas_mounts: >-
+  {{ [
+       {'src': nas_shares.music_flac, 'path': nas_paths.music_flac},
+       {'src': nas_shares.music_mp3, 'path': nas_paths.music_mp3},
+       {'src': nas_shares.movies, 'path': nas_paths.movies},
+       {'src': nas_shares.tv, 'path': nas_paths.tv},
+     ]
+     + ([{'src': nas_shares.games, 'path': nas_paths.games}] if nas_shares.games | default('') else []) }}
 nas_nfs_options: "rw,hard,noatime,_netdev,nofail"
 # noserverino: don't use the NAS's inode numbers. Some NASes (Unraid user shares among them)
 # don't keep them stable, and Linux then reports a folder as "Stale file handle".

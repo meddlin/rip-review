@@ -17,6 +17,9 @@ nas_shares:                    # NFS: "host:/export"   SMB: "//host/share"
   music_mp3: "nas.example:/volume1/music"         # MP3 copy (give Navidrome only this one)
   movies: "nas.example:/volume1/movies"
   tv: "nas.example:/volume1/tv"
+  # Optional: PlayStation 2 games, filed as ps2/<Name>.iso (mounted at /mnt/nas/games). Uncomment
+  # and set it to save game discs; without it, rip-review lists them but can't save them.
+  # games: "your-nas:/volume1/games"
 # SMB only: the NAS account to mount the shares with
 nas_username: ""
 nas_password: ""

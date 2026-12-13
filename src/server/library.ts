@@ -112,7 +112,7 @@ function staleMessage(share: string) {
 
 /** The configured NAS share that holds a path (the folder itself if it's in none of them). */
 function shareOf(p: string) {
-  const shares = [config.musicFlacDir, config.musicMp3Dir, config.moviesDir, config.tvDir].filter(Boolean)
+  const shares = [config.musicFlacDir, config.musicMp3Dir, config.moviesDir, config.tvDir, config.gamesDir].filter(Boolean)
   const inside = shares.filter((s) => {
     const rel = path.relative(s, p)
     return rel !== '' && !rel.startsWith('..') && !path.isAbsolute(rel)

@@ -90,6 +90,7 @@
     - { key: MUSIC_MP3_DIR, value: "{{ nas_paths.music_mp3 }}" }
     - { key: MOVIES_DIR, value: "{{ nas_paths.movies }}" }
     - { key: TV_DIR, value: "{{ nas_paths.tv }}" }
+    - { key: GAMES_DIR, value: "{{ nas_paths.games }}" }
     - { key: COMPOSE_PROFILES, value: "{{ rip_review_profiles | join(',') }}", state: "{{ 'present' if rip_review_profiles else 'absent' }}" }
     - { key: PICARD_PUBLIC_PORT, value: "{{ picard_port }}", state: "{{ 'present' if picard_enabled else 'absent' }}" }
     - { key: PICARD_CONFIG_DIR, value: "{{ arm_home }}/picard" }

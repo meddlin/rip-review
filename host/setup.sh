@@ -24,7 +24,8 @@ Before the first run you need (setup.sh can't do these for you):
     and a user that can sudo.
   - The USB Blu-ray/DVD/CD drive passed through to the VM (Proxmox: VM > Hardware > Add >
     USB Device, by vendor/device ID). Check on the VM with: lsscsi -g
-  - Four shares on the NAS (FLAC library, MP3 copy, movies, TV) that UID/GID 1001 can write.
+  - Four shares on the NAS (FLAC library, MP3 copy, movies, TV) that UID/GID 1001 can write,
+    and a fifth for PlayStation 2 games if you want to save those.
   - A TMDb API key (free: https://www.themoviedb.org/settings/api).
 TXT
 }
@@ -49,8 +50,8 @@ fi
 if [ ${#created[@]} -gt 0 ]; then
   echo "  Created ${created[*]} in $(pwd). Fill in:"
   todo "inventory.ini: the VM's address (ansible_host) and your login user on it (ansible_user)."
-  todo "settings.yml: the four NAS shares (nas_shares), app_password, tmdb_api_key and timezone."
-  echo "    Every setting is explained in the file."
+  todo "settings.yml: the four NAS shares (nas_shares; a fifth for games is optional), app_password,"
+  echo "    tmdb_api_key and timezone. Every setting is explained in the file."
   echo
   before_you_start
   echo

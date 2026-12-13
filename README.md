@@ -5,7 +5,7 @@
 
 # rip-review
 
-Web app for reviewing rips from [ARM](https://github.com/automatic-ripping-machine/automatic-ripping-machine) (Automatic Ripping Machine) before they are saved to the NAS: movies, TV and music, plus fixing what's already there. Built with [TanStack Start](https://tanstack.com/start) (React, TypeScript). It runs as a Docker container next to ARM; the image also has beets (music tagging and filing), ffmpeg and the `review-rips` terminal command.
+Web app for reviewing rips from [ARM](https://github.com/automatic-ripping-machine/automatic-ripping-machine) (Automatic Ripping Machine) before they are saved to the NAS: movies, TV, music and PlayStation 2 games, plus fixing what's already there. Built with [TanStack Start](https://tanstack.com/start) (React, TypeScript). It runs as a Docker container next to ARM; the image also has beets (music tagging and filing), ffmpeg and the `review-rips` terminal command.
 
 - **Set up a VM:** `cd host && ./setup.sh` installs everything on a fresh Debian/Ubuntu VM over SSH (arm user, NAS mounts, Docker, ARM, rip-review) and tells you what to fill in first.
 - **Update the VM** after new code is merged: [below](#update-the-vm).
@@ -73,9 +73,10 @@ To pin a version or roll back, see [Update](docs/deploy.md#update) in the deploy
 
 ## How it's put together
 
-- `src/routes/`: pages (`/` queue, `/video/$id`, `/music/$id`, `/library`, `/tracker`, `/rejected`, `/login`) `/api/thumb` (JPEG frames for thumbnails) and `/api/preview` (a title streamed as a 540p MP4 for watching in the review page, or as HLS for Safari, which won't play that stream: `src/server/hls.ts`).
+- `src/routes/`: pages (`/` queue, `/video/$id`, `/music/$id`, `/game/$id`, `/library`, `/tracker`, `/rejected`, `/login`) `/api/thumb` (JPEG frames for thumbnails) and `/api/preview` (a title streamed as a 540p MP4 for watching in the review page, or as HLS for Safari, which won't play that stream: `src/server/hls.ts`).
 - `src/server/fns.ts`: every server function the pages call. Each one requires a session (`auth.ts`).
 - `src/server/`: staging scan, NAS library and safe file moves (`library.ts`, including sorting out a library movie folder in place, and saving a title with only some of its audio tracks through `remux.ts`), review ids for staging rips and library folders (`sources.ts`), ARM job list and database (`arm.ts`, `armdb.ts`), TMDb, MusicBrainz, TheDiscDB (`discdb.ts`), beets, background task queue, and the sqlite database (`db.ts`) holding the save history and the ripping tracker (`tracker.ts`).
+- `src/server/games.ts`: PlayStation 2 discs, which ARM copies whole as an `.iso` into `unidentified/`. It recognises them by the `SYSTEM.CNF` on the disc (read with `iso9660.ts`, without mounting it or any outside program), works out their SHA-1, and checks it against redump.org's list of verified discs (`redump.ts`, downloaded into `STATE_DIR/redump` and refreshed every 30 days). `src/lib/ps2.ts` parses `SYSTEM.CNF` and names the files.
 - `src/lib/discdb.ts`: matches a rip's titles to a TheDiscDB disc (by length, using MakeMKV's title order to tell same-length titles apart) and turns the match into roles, names, Jellyfin extras folders and episode numbers. Tested against real TheDiscDB data in `test/fixtures/`.
 - `public/`: served as is, without signing in: the web app manifest and icons that let it be added to an iPad or phone home screen and open full screen (see [usage](docs/usage.md#on-an-ipad-or-phone-add-it-to-the-home-screen)). The icons are drawn in `icon.svg`; `node scripts/icons.mjs` renders the PNGs from it. There's no service worker: nothing works without the server, and browsers only run one over HTTPS.
 - `bin/review-rips`: the terminal fallback (Python, stdlib only), copied into the image. Same settings as the app.

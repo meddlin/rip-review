@@ -25,6 +25,7 @@ The image is `ghcr.io/meddlin/rip-review` (public); the optional disc viewer is 
    | `MUSIC_MP3_DIR` | `/mnt/nas/music` | MP3 copy (point Navidrome only at this one, or every album appears twice) |
    | `MOVIES_DIR` | `/mnt/nas/movies` | Movies, Jellyfin/Plex layout |
    | `TV_DIR` | `/mnt/nas/tv` | TV, `Show (Year)/Season 01/Show - S01E01.mkv` |
+   | `GAMES_DIR` | `/mnt/nas/games` | Optional. PlayStation 2 games, `ps2/Shadow of the Colossus (USA).iso`. Without it, game rips are listed but can't be saved |
 
    UID 1001 must be able to write to each share. rip-review refuses to save anything unless the destination is a mounted network share (NFS or SMB), so an unmounted share never fills the host's disk. Mount them with `nofail` in `/etc/fstab` so the host still boots when the NAS is down; the container sees a share that's mounted after it starts. If a share changes on the NAS (it's recreated, restored from a snapshot or re-exported), the host's mount goes stale ("Stale file handle") and stays broken until it's unmounted and mounted again; `setup.sh` installs a watchdog that does this (see the `nas` part below), and rip-review picks up the new mount without a restart. Mount SMB shares with `noserverino`: some NASes (Unraid user shares among them) change a folder's inode number, and without that option Linux then reports the folder as stale even though nothing changed on the NAS.
 3. **Docker Engine and the compose plugin** (from Docker's apt repository; ARM doesn't work with the snap version).
@@ -53,14 +54,14 @@ cd rip-review/host
 ./setup.sh
 ```
 
-1. **First run:** it creates `inventory.ini` and `settings.yml` (both git-ignored; `settings.yml` is readable only by you), lists what to fill in, and lists what you must have ready that it can't do for you: the VM itself with SSH access, the drive passed through to the VM, the four NAS shares writable by UID 1001, and a TMDb API key.
+1. **First run:** it creates `inventory.ini` and `settings.yml` (both git-ignored; `settings.yml` is readable only by you), lists what to fill in, and lists what you must have ready that it can't do for you: the VM itself with SSH access, the drive passed through to the VM, the four NAS shares writable by UID 1001 (and a fifth for PlayStation 2 games, if you want one), and a TMDb API key.
 2. **Fill them in:** the VM's address and your login user in `inventory.ini`; the NAS shares, `app_password`, `tmdb_api_key` and `timezone` in `settings.yml`. Every setting is explained in the file. To keep the secrets encrypted, run `ansible-vault encrypt settings.yml`; `setup.sh` then asks for the vault password.
 3. **Run `./setup.sh` again.** It checks Ansible, your two files and SSH to the VM, then asks for your sudo password on the VM (press Enter if sudo needs none). Before changing anything on the VM, the playbook checks `settings.yml` and stops with a list of what to fix (an example NAS address left in, SMB without a login, no API key for ARM's lookup). Then it:
 
    | Part (`--tags`) | What it does on the VM |
    |---|---|
    | `base` | Installs qemu-guest-agent, lsscsi, python3. Sets the timezone. Creates the `arm` user and group (UID/GID 1001, in `cdrom` and `video`, no password login) |
-   | `nas` | Installs the NFS or SMB client, mounts the four shares at `/mnt/nas/...` and adds them to `/etc/fstab` (`nofail`), then checks the `arm` user can write to each one. Installs `nas-watchdog.timer`, which every minute remounts a share that has gone stale and mounts one that isn't mounted (the NAS was down at boot). Its log: `journalctl -u nas-watchdog`. To unmount a share on purpose, first run `sudo systemctl stop nas-watchdog.timer` |
+   | `nas` | Installs the NFS or SMB client, mounts the four shares (five with `nas_shares.games`) at `/mnt/nas/...` and adds them to `/etc/fstab` (`nofail`), then checks the `arm` user can write to each one. Installs `nas-watchdog.timer`, which every minute remounts a share that has gone stale and mounts one that isn't mounted (the NAS was down at boot). Its log: `journalctl -u nas-watchdog`. To unmount a share on purpose, first run `sudo systemctl stop nas-watchdog.timer` |
    | `docker` | Installs Docker Engine and the compose plugin from Docker's apt repository |
    | `arm` | Creates ARM's folders under `/home/arm`, writes `/opt/arm-docker/compose.yml` and starts ARM, installs the [drive hook](#when-the-drive-is-unplugged), then sets the ARM and abcde settings listed above (plus the metadata provider and API key, manual-wait time, `extras` folder name, eject when done). `arm_skip_transcode` (default `true`) sets `SKIP_TRANSCODE` |
    | `rip_review` | Copies `deploy/` to `/opt/rip-review`, creates `.env` from `.env.example` on the first run and writes your settings into it, and starts rip-review (and Picard, if `picard_enabled`) |

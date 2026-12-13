@@ -2,7 +2,7 @@
 import { promises as fs } from 'node:fs'
 import path from 'node:path'
 import { createMiddleware, createServerFn } from '@tanstack/react-start'
-import { AUDIO_EXT, findDuplicates, folderName, guessRoles, parseFolderName, parseMbid, type VideoRole } from '../lib/media'
+import { AUDIO_EXT, findDuplicates, folderName, formatSize, guessRoles, parseFolderName, parseMbid, type VideoRole } from '../lib/media'
 import { rankDiscs } from '../lib/discdb'
 import { planVideoSave, type VideoSaveInput } from '../lib/plan'
 import type { ScanStatus } from '../lib/barcode'
@@ -10,6 +10,7 @@ import type { TrackerInput } from '../lib/tracker'
 import { armJobs } from './arm'
 import { armJobForFolder } from './armdb'
 import { searchDiscDb } from './discdb'
+import { gameDest, gameSource, hashIso, knownSha1, listGameRips } from './games'
 import { isAuthed, login, logout, requireAuth } from './auth'
 import * as beets from './beets'
 import { config, publicConfig } from './config'
@@ -18,6 +19,7 @@ import { inPlaceConflicts, libraryIndex, moveFile, moveKeepingAudio, mountProble
 import { getRelease, searchReleases } from './musicbrainz'
 import { probe } from './probe'
 import { previewInfo } from './preview'
+import { exactMatch, ps2List, sameSize, type RedumpList } from './redump'
 import { libraryMovieId, videoSource } from './sources'
 import { deleteWorkItem, listAlbumRips, listVideoRips, listWorkItems, readAlbum, settleMs, videoFiles } from './staging'
 import { addTask, listTasks, lockedPaths } from './tasks'
@@ -61,7 +63,8 @@ async function duplicateHints(title: string, year: string, label: string, videoT
 
 export const getQueue = createServerFn({ method: 'GET' }).middleware([authed]).handler(async () => {
   const locked = lockedPaths()
-  const [albums, videos, arm, work] = await Promise.all([listAlbumRips(), listVideoRips(), armJobs(), listWorkItems()])
+  const [albums, videos, games, arm, work] = await Promise.all([listAlbumRips(), listVideoRips(), listGameRips(), armJobs(), listWorkItems()])
+  const gameFolders = new Set(games.map((g) => g.folder))
   const armActive = await Promise.all(
     arm.jobs.map(async (j) => ({ ...j, duplicates: j.discType === 'music' ? [] : await duplicateHints(j.title, j.year, j.label, j.videoType) })),
   )
@@ -71,7 +74,9 @@ export const getQueue = createServerFn({ method: 'GET' }).middleware([authed]).h
   } catch {}
   return {
     albums: albums.filter((a) => !locked.has(a.dir)),
-    videos: videos.filter((v) => !locked.has(v.folder)),
+    // A game's folder is also a folder of the unidentified kind: it's listed once, as a game
+    videos: videos.filter((v) => !locked.has(v.folder) && !gameFolders.has(v.folder)),
+    games: games.filter((g) => !locked.has(g.folder)),
     arm: { jobs: armActive, error: arm.error },
     armBusy: work.length > 0,
     work: work.map(({ path: _, ...w }) => w),
@@ -286,6 +291,119 @@ function reorganizeLibraryMovie(name: string, p: Awaited<ReturnType<typeof prepa
     return `Renamed ${p.plan.moves.length} file(s) in ${folder}${trimmed.length ? `; ${trimmed.length} rewritten with fewer audio tracks` : ''}${p.plan.reject.length ? `; ${p.plan.reject.length} moved to Rejected` : ''}.`
   })
 }
+
+// ----------------------------------------------------------------- games --
+// PlayStation 2 discs that ARM copied whole as an ISO (src/server/games.ts). Rejecting one goes through
+// rejectRip with kind 'video': it's a staging folder like any other rip.
+
+/** Problems with the games share, with a pointer to setting one up when there's none at all. */
+async function gamesShareProblems() {
+  const problems = await mountProblems([config.gamesDir])
+  if (problems.length && !(await exists(config.gamesDir))) {
+    problems.push('No games share is set up yet: add one as games under nas_shares in host/settings.yml and run ./setup.sh again (or mount a share at GAMES_DIR).')
+  }
+  return problems
+}
+
+export const getGameRip = createServerFn({ method: 'GET' }).middleware([authed])
+  .validator((d: { id: string }) => d)
+  .handler(async ({ data }) => {
+    const g = await gameSource(data.id)
+    const st = await fs.stat(g.iso)
+    const label = armJobForFolder(g.folder)?.label ?? ''
+    let list: RedumpList | null = null
+    let listError = ''
+    if (g.disc.platform === 'ps2') {
+      try {
+        list = await ps2List()
+      } catch (e) {
+        listError = (e as Error).message
+      }
+    }
+    const sha1 = await knownSha1(g.iso)
+    const match = list && sha1 ? exactMatch(list, st.size, sha1) : null
+    return {
+      id: data.id,
+      name: path.basename(g.folder),
+      iso: path.basename(g.iso),
+      size: st.size,
+      disc: g.disc,
+      label,
+      list: list && { version: list.version, count: list.entries.length },
+      listError,
+      sha1,
+      match: match?.name ?? null,
+      sameSize: list ? sameSize(list, st.size).slice(0, 20).map((e) => ({ name: e.name, media: e.media })) : [],
+      busy: lockedPaths().has(g.folder),
+      history: savesForLabel(label),
+      gamesDir: config.gamesDir,
+    }
+  })
+
+/** Read the whole image for its SHA-1 and look it up in redump's list (a background task: it reads 4-8 GB). */
+export const checkGameRip = createServerFn({ method: 'POST' }).middleware([authed])
+  .validator((d: { id: string }) => d)
+  .handler(async ({ data }) => {
+    const g = await gameSource(data.id)
+    if (g.disc.platform !== 'ps2') throw new Error('Only PlayStation 2 images can be checked.')
+    const task = addTask(`Check ${path.basename(g.folder)} against redump`, [g.folder], async (update) => {
+      const list = await ps2List()
+      const total = (await fs.stat(g.iso)).size
+      const started = Date.now()
+      update({ message: `Reading ${path.basename(g.iso)}`, transfer: { done: 0, total, rate: null } })
+      const sha1 = await hashIso(g.iso, (fraction, bytes) => {
+        const seconds = (Date.now() - started) / 1000
+        update({ progress: Math.round(fraction * 100), transfer: { done: bytes, total, rate: seconds > 1 ? bytes / seconds : null } })
+      })
+      update({ transfer: null })
+      const match = exactMatch(list, total, sha1)
+      if (match) return `Perfect copy: matches redump's ${match.name}.`
+      const alike = sameSize(list, total)
+      if (alike.length && alike.every((e) => e.media === 'cd')) return `${alike[0].name} is a CD game: redump's copy is a raw BIN/CUE image, so its checksum can't be compared with an ISO.`
+      return alike.some((e) => e.media === 'dvd')
+        ? `No match: redump lists a disc of this size, but with a different checksum. The copy probably has read errors: clean the disc and rip it again.`
+        : `No match: no disc in redump's list has this size and checksum (${formatSize(total)}). It may be missing from the list, or the copy is incomplete.`
+    })
+    return { taskId: task.id }
+  })
+
+/** Where a game would be filed under the name typed so far, and whether that's possible. */
+export const checkGameTarget = createServerFn({ method: 'GET' }).middleware([authed])
+  .validator((d: { id: string; name: string }) => d)
+  .handler(async ({ data }) => {
+    const g = await gameSource(data.id)
+    const problems = await gamesShareProblems()
+    try {
+      const { dest, rel } = gameDest(g.disc.platform, data.name)
+      return { rel, dest, exists: problems.length ? false : await exists(dest), problems, error: '' }
+    } catch (e) {
+      return { rel: '', dest: '', exists: false, problems, error: (e as Error).message }
+    }
+  })
+
+export const saveGame = createServerFn({ method: 'POST' }).middleware([authed])
+  .validator((d: { id: string; name: string }) => d)
+  .handler(async ({ data }) => {
+    const g = await gameSource(data.id)
+    if (g.disc.platform !== 'ps2') throw new Error("PlayStation (PS1) discs can't be saved yet: ARM's copy of them is incomplete.")
+    const { dest } = gameDest(g.disc.platform, data.name)
+    const problems = await gamesShareProblems()
+    if (problems.length) throw new Error(problems.join(' '))
+    if (await exists(dest)) throw new Error(`${dest} is already in the games library.`)
+    const label = armJobForFolder(g.folder)?.label ?? ''
+    const total = (await fs.stat(g.iso)).size
+    const task = addTask(`Save ${path.basename(dest)}`, [g.folder], async (update) => {
+      update({ message: `Copying ${path.basename(dest)}`, transfer: { done: 0, total, rate: null } })
+      await moveFile(g.iso, dest, (r) => update({ progress: Math.round((Math.min(r.bytes, total) / (total || 1)) * 100), transfer: { done: Math.min(r.bytes, total), total, rate: r.rate } }))
+      await removeEmptyDirs(g.folder)
+      const leftovers = await fs.readdir(g.folder).catch(() => [] as string[])
+      if (leftovers.length) await moveToRejected(g.folder, g.kind)
+      else await fs.rmdir(g.folder).catch(() => {})
+      recordSave({ kind: 'game', label: label || null, title: data.name.trim(), year: '', tmdb_id: null, mb_albumid: null, nas_path: dest })
+      return `Saved to ${dest}${leftovers.length ? '; the rest of the folder moved to Rejected' : ''}.`
+    })
+    return { taskId: task.id }
+  })
 
 // -------------------------------------------------------------- rejected --
 
