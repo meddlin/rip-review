@@ -1,0 +1,9 @@
+# Installed by rip-review's setup.sh (host/roles/arm). Started by /etc/udev/rules.d/70-rip-drive.rules
+# when an optical drive is plugged in; %i is its kernel name (sr2).
+[Unit]
+Description=Let ARM and the disc viewer see optical drive /dev/%i
+After=docker.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/rip-drive-replug %i

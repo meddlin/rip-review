@@ -1,0 +1,46 @@
+#!/bin/sh
+# Installed by rip-review's setup.sh (host/roles/arm). Run by rip-drive-replug@<srN>.service when
+# an optical drive is plugged in. Its log: journalctl -u 'rip-drive-replug@*'
+#
+# A container only has the device files that existed when it started. When the drive is unplugged
+# and plugged back in, the kernel makes a new device file for it, often under a new name (/dev/sr1
+# comes back as /dev/sr2), and ARM and the disc viewer can't open it until they restart. This
+# restarts each of them that doesn't already have this drive, and starts one that failed to start
+# because the drive was missing. A container someone stopped on purpose is left stopped.
+set -u
+name="${1:?usage: rip-drive-replug srN}"
+dev="/dev/$name"
+[ -b "$dev" ] || { echo "$dev is gone"; exit 0; }
+want=$(stat -c '%t:%T' "$dev")   # the device numbers (major:minor, hex) that identify the drive
+
+# has <container> <path inside it>: is this drive's device file at that path in the container?
+has() {
+    [ "$(docker exec "$1" stat -c '%t:%T' "$2" 2>/dev/null)" = "$want" ]
+}
+
+# refresh <container> <path inside it>
+refresh() {
+    running=$(docker inspect -f '{{.State.Running}}' "$1" 2>/dev/null) || return 0  # not installed
+    if [ "$running" = true ]; then
+        if has "$1" "$2"; then
+            echo "$1 already has $dev"
+        else
+            echo "restarting $1 so it gets $dev"
+            docker restart "$1" > /dev/null
+        fi
+    elif error=$(docker inspect -f '{{.State.Error}}' "$1") && [ -n "$error" ]; then
+        echo "starting $1, which failed to start before: $error"
+        docker start "$1" > /dev/null
+    else
+        echo "$1 is stopped; leaving it stopped"
+    fi
+}
+
+# ARM is privileged: it gets every device file the VM has when it starts, under the same names,
+# and its own udev rule rips from /dev/<the name the kernel gave the drive>.
+refresh arm-rippers "$dev"
+
+# The disc viewer gets /dev/rip-drive as its /dev/sr0 (DISC_DEVICE in /opt/rip-review/.env).
+if [ "$(readlink -f /dev/rip-drive)" = "$dev" ]; then
+    refresh disc-viewer /dev/sr0
+fi

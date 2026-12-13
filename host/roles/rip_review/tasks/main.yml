@@ -18,10 +18,11 @@
   loop_control:
     label: "{{ item.path }}"
 
-# The disc viewer needs the drive: it runs only when the first of arm_drives is on the VM.
+# The disc viewer needs the drive: it runs only when there is one. /dev/rip-drive is the fixed
+# name the arm role's udev rule gives it.
 - name: Find the drive for the disc viewer
   ansible.builtin.stat:
-    path: "{{ arm_drives | first | default('/dev/sr0') }}"
+    path: /dev/rip-drive
   register: rip_review_disc_drive
 
 - name: Find the group that may open the drive
@@ -94,7 +95,7 @@
     - { key: PICARD_PUBLIC_PORT, value: "{{ picard_port }}", state: "{{ 'present' if picard_enabled else 'absent' }}" }
     - { key: PICARD_CONFIG_DIR, value: "{{ arm_home }}/picard" }
     - { key: DISC_VIEWER_PUBLIC_PORT, value: "{{ disc_viewer_port }}", state: "{{ 'present' if rip_review_disc_viewer else 'absent' }}" }
-    - { key: DISC_DEVICE, value: "{{ arm_drives | first | default('/dev/sr0') }}" }
+    - { key: DISC_DEVICE, value: /dev/rip-drive }
     - { key: CDROM_GID, value: "{{ (ansible_facts.getent_group.cdrom | default([none, '24']))[1] }}" }
     - { key: DISC_VIEWER_CONFIG_DIR, value: "{{ arm_home }}/disc-viewer" }
   loop_control:

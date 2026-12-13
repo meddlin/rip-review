@@ -26,33 +26,6 @@
     - media/rejected     # rip-review moves rejected rips here instead of deleting them
     - .MakeMKV
 
-- name: Create disc mount points (same as ARM's docker-setup.sh)
-  ansible.builtin.file:
-    path: "/mnt{{ item }}"
-    state: directory
-    owner: arm
-    group: arm
-    mode: "0755"
-  loop: "{{ arm_drives }}"
-
-- name: Find which optical drives are present
-  ansible.builtin.stat:
-    path: "{{ item }}"
-  loop: "{{ arm_drives }}"
-  register: arm_drive_stat
-
-- name: Note the drives that are present
-  ansible.builtin.set_fact:
-    arm_present_drives: "{{ arm_drive_stat.results | selectattr('stat.exists') | map(attribute='item') | list }}"
-
-- name: Warn when no optical drive is visible
-  ansible.builtin.debug:
-    msg: >-
-      WARNING: none of {{ arm_drives }} exist on this VM. ARM will start but cannot rip.
-      Pass the USB drive through to the VM (Proxmox: VM > Hardware > Add > USB Device), check
-      'lsscsi -g' on the VM, then re-run: ./setup.sh --tags arm
-  when: arm_present_drives | length == 0
-
 - name: Create the compose project folder
   ansible.builtin.file:
     path: /opt/arm-docker
@@ -72,6 +45,41 @@
     state: present
     pull: missing
   register: arm_started
+
+# A container only has the device files that existed when it started, and the drive's name
+# (/dev/sr1, /dev/sr2, ...) can change each time it's unplugged and plugged back in. A udev rule
+# gives the drive a fixed name, /dev/rip-drive (the disc viewer uses it), and each time a drive is
+# plugged in starts rip-drive-replug, which restarts ARM and the disc viewer if they can't see it.
+- name: Install the optical drive hook
+  ansible.builtin.copy:
+    src: "{{ item.src }}"
+    dest: "{{ item.dest }}"
+    mode: "{{ item.mode }}"
+  loop:
+    - { src: rip-drive-replug, dest: /usr/local/sbin/rip-drive-replug, mode: "0755" }
+    - { src: rip-drive-replug@.service, dest: /etc/systemd/system/rip-drive-replug@.service, mode: "0644" }
+    - { src: 70-rip-drive.rules, dest: /etc/udev/rules.d/70-rip-drive.rules, mode: "0644" }
+  loop_control:
+    label: "{{ item.dest }}"
+  notify: Apply the optical drive hook
+
+# The handler applies the hook to drives already plugged in, so /dev/rip-drive exists now, before
+# the rip_review role looks for it.
+- name: Apply the optical drive hook now
+  ansible.builtin.meta: flush_handlers
+
+- name: Find the optical drive
+  ansible.builtin.stat:
+    path: /dev/rip-drive
+  register: arm_drive
+
+- name: Warn when no optical drive is visible
+  ansible.builtin.debug:
+    msg: >-
+      WARNING: no optical drive on this VM. ARM is running but can't rip until there is one.
+      Pass the USB drive through to the VM (Proxmox: VM > Hardware > Add > USB Device) and check
+      'lsscsi -g' lists it. ARM then picks it up by itself; re-run ./setup.sh to turn on the disc viewer.
+  when: not arm_drive.stat.exists
 
 # On its first start ARM copies its default arm.yaml and abcde.conf into the config folder.
 # We wait for them, then change only the settings we care about.

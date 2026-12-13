@@ -6,7 +6,10 @@ services:
     image: {{ arm_image }}
     container_name: arm-rippers
     restart: always
-    privileged: true          # required by ARM for udev disc detection
+    # Required by ARM for udev disc detection. It also gives ARM every device file the VM has
+    # when the container starts, so every optical drive, under whatever /dev/srN it has then.
+    # After a drive is plugged in again, rip-drive-replug restarts ARM so it gets the new one.
+    privileged: true
     ports:
       - "{{ arm_web_port }}:8080"
     environment:
@@ -19,12 +22,6 @@ services:
       - {{ arm_home }}/logs:/home/arm/logs
       - {{ arm_home }}/media:/home/arm/media
       - {{ arm_home }}/config:/etc/arm/config
-{% if arm_present_drives | length > 0 %}
-    devices:
-{% for drive in arm_present_drives %}
-      - "{{ drive }}:{{ drive }}"
-{% endfor %}
-{% endif %}
 {% if arm_cpuset %}
     cpuset: "{{ arm_cpuset }}"
 {% endif %}
