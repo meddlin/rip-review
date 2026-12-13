@@ -3,3 +3,22 @@
   community.docker.docker_compose_v2:
     project_src: /opt/arm-docker
     state: restarted
+
+# Replays the "drive plugged in" event for drives already there, as at boot, so /dev/rip-drive
+# exists. (Not a "change" event: that is what a disc going in sends, and ARM would rip it.)
+# Then waits for rip-drive-replug, so it's done restarting anything before the next tasks run.
+- name: Apply the optical drive hook
+  ansible.builtin.shell: |
+    set -e
+    systemctl daemon-reload
+    udevadm control --reload
+    udevadm trigger --action=add --subsystem-match=block --sysname-match='sr*'
+    udevadm settle
+    sleep 2   # systemd queues the job just after udev has finished
+    for _ in $(seq 120); do
+      [ -z "$(systemctl list-jobs --no-legend 'rip-drive-replug@*')" ] && exit 0
+      sleep 1
+    done
+    echo "rip-drive-replug still running after 2 minutes" >&2
+    exit 1
+  changed_when: true
