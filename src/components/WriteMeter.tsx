@@ -1,3 +1,5 @@
+import { IndeterminateBar } from '~/components/app'
+import { Progress } from '~/components/ui/progress'
 import { formatLength, formatRate, formatSize, settleStatus } from '~/lib/media'
 import type { Activity } from '~/server/staging'
 
@@ -9,25 +11,26 @@ type Props = {
   showTotal?: boolean // the folder's size and file count (off where a table already shows the size)
 }
 
+const line = 'flex min-w-0 justify-between gap-3 text-xs'
+const num = 'shrink-0 whitespace-nowrap tabular-nums'
+
 /** What's being written into a folder on the ripper, and (for staging) when it will be ready for review. */
 export function WriteMeter({ activity, rate, quietMs, settleMs, showTotal = true }: Props) {
   const { writing, remainingMs, fraction } = settleStatus(quietMs, settleMs ?? 0, rate)
   const { latest } = activity
   return (
-    <div className="meter">
+    <div className="flex flex-col gap-1.5">
       {showTotal && (
-        <span className="muted">
+        <span className="text-xs text-muted-foreground tabular-nums">
           {formatSize(activity.size)} in {activity.fileCount} file{activity.fileCount === 1 ? '' : 's'}
         </span>
       )}
       {writing ? (
         <>
-          <div className="bar indeterminate" role="progressbar" aria-label="Writing">
-            <div />
-          </div>
-          <span className="meter-line">
-            <span className="file">Writing {latest?.rel ?? '…'}</span>
-            <span className="num">
+          <IndeterminateBar label="Writing" />
+          <span className={line}>
+            <span className="truncate">Writing {latest?.rel ?? '…'}</span>
+            <span className={`${num} text-muted-foreground`}>
               {latest && formatSize(latest.size)}
               {rate ? ` · ${formatRate(rate)}` : ''}
             </span>
@@ -35,18 +38,16 @@ export function WriteMeter({ activity, rate, quietMs, settleMs, showTotal = true
         </>
       ) : settleMs ? (
         <>
-          <div className="bar" role="progressbar" aria-label="Time until ready for review" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(fraction * 100)}>
-            <div style={{ width: `${fraction * 100}%` }} />
-          </div>
-          <span className="meter-line">
-            <span>{remainingMs > 0 ? `Ready for review in ${formatLength(remainingMs / 1000)}` : 'Ready for review any moment'}</span>
-            <span className="num muted">quiet {formatLength(quietMs / 1000)}</span>
+          <Progress value={fraction * 100} aria-label="Time until ready for review" className="h-1.5 bg-primary/15" />
+          <span className={line}>
+            <span className="font-medium">{remainingMs > 0 ? `Ready for review in ${formatLength(remainingMs / 1000)}` : 'Ready for review any moment'}</span>
+            <span className={`${num} text-muted-foreground`}>quiet {formatLength(quietMs / 1000)}</span>
           </span>
         </>
       ) : (
-        <span className="meter-line">
-          <span className="file muted">Last wrote {latest?.rel ?? '—'}</span>
-          <span className="num muted">no change for {formatLength(quietMs / 1000)}</span>
+        <span className={`${line} text-muted-foreground`}>
+          <span className="truncate">Last wrote {latest?.rel ?? '—'}</span>
+          <span className={num}>no change for {formatLength(quietMs / 1000)}</span>
         </span>
       )}
     </div>

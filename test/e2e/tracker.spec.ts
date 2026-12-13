@@ -4,7 +4,7 @@ import { expect, test, type Page } from '@playwright/test'
 import { clearLibrary, clearTracker, libraryFiles, rows, seedTracker, signIn } from './helpers'
 
 const addForm = (page: Page) => page.getByRole('region', { name: 'Add to the list' })
-const progress = (page: Page) => page.locator('.panel', { has: page.getByRole('progressbar') })
+const progress = (page: Page) => page.getByRole('region', { name: 'Progress' })
 const filterButton = (page: Page, label: string) => page.getByRole('group', { name: 'Show' }).getByRole('button', { name: new RegExp(`^${label} \\d+$`) })
 
 /** Open the Tracker page with these rows already on the list. */
@@ -142,8 +142,8 @@ test.describe('signed in', () => {
   test('says when it could not check the library, instead of leaving rows unmarked', async ({ page }) => {
     // No NAS folders: as if the NAS weren't mounted
     await openWith(page, [{ title: 'Heat', year: '1995', status: 'done' }])
-    await expect(page.locator('.banner.warn')).toContainText("Couldn't check what's in the library")
-    await expect(page.locator('.banner.warn')).toContainText('nas/movies is not reachable (ENOENT).')
+    await expect(page.locator('[data-slot="notice"][data-tone="warn"]')).toContainText("Couldn't check what's in the library")
+    await expect(page.locator('[data-slot="notice"][data-tone="warn"]')).toContainText('nas/movies is not reachable (ENOENT).')
     const cell = page.getByRole('row', { name: /Heat/ }).getByLabel("Couldn't check the library")
     await expect(cell).toHaveText('?')
   })

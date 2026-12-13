@@ -1,17 +1,51 @@
 import { Fragment, useEffect, useMemo, useRef, useState } from 'react'
 import { createFileRoute, useRouter } from '@tanstack/react-router'
+import {
+  ArrowRight,
+  AudioLines,
+  Ban,
+  Check,
+  ChevronDown,
+  ChevronLeft,
+  ChevronRight,
+  ChevronUp,
+  CircleAlert,
+  CircleCheck,
+  Database,
+  Disc3,
+  Film,
+  FolderOpen,
+  Headphones,
+  Play,
+  Save,
+  Search,
+  Tv,
+  X,
+} from 'lucide-react'
+import { toast } from 'sonner'
+import { CheckField, ErrorText, Field, Mono, Notice, PageHeader, Section, Segmented, Spinner } from '~/components/app'
+import { Badge } from '~/components/ui/badge'
+import { Button } from '~/components/ui/button'
+import { Input } from '~/components/ui/input'
+import { NativeSelect, NativeSelectOption } from '~/components/ui/native-select'
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '~/components/ui/table'
 import { errorText, useAsync, useDebounced } from '~/lib/hooks'
 import { EXTRA_FOLDERS, formatClock, formatLength, formatSize, type ExtraFolder, type VideoRole } from '~/lib/media'
 import { isConfident, type DiscMatch } from '~/lib/discdb'
 import type { PlanFile } from '~/lib/plan'
-import { VideoPlayer } from '~/components/VideoPlayer'
+import { cn } from '~/lib/utils'
+import { VideoPlayer, darkButton } from '~/components/VideoPlayer'
 import { checkVideoTarget, discdbLookup, getVideoRip, previewVideoSave, rejectRip, saveVideo, tmdbEpisodes, tmdbSearch } from '~/server/fns'
 import { ExternalLink } from './__root'
 
 export const Route = createFileRoute('/video/$id')({
   loader: ({ params }) => getVideoRip({ data: { id: params.id } }),
   component: VideoReview,
-  errorComponent: ({ error }) => <div className="banner bad">{(error as Error).message}</div>,
+  errorComponent: ({ error }) => (
+    <Notice tone="bad" title="Couldn't open this rip">
+      {(error as Error).message}
+    </Notice>
+  ),
 })
 
 type Row = PlanFile & { size: number; modified: number; length: number | null; name: string; note?: string }
@@ -43,6 +77,25 @@ const ROLE_OPTIONS: Record<'movie' | 'tv', { value: VideoRole; label: string }[]
   ],
 }
 
+const KIND_LABEL = { movies: 'Movie', tv: 'TV', unidentified: 'Unidentified' } as const
+
+const TYPE_OPTIONS = [
+  [
+    'movie',
+    <>
+      <Film />
+      Movie
+    </>,
+  ],
+  [
+    'tv',
+    <>
+      <Tv />
+      TV show
+    </>,
+  ],
+] as const
+
 /** Where in each title the preview frames are taken from (fraction of its length). */
 const FRAMES = [0.1, 0.5, 0.9]
 
@@ -64,7 +117,7 @@ function FrameViewer({ id, row, start, onClose, onPlay }: { id: string; row: Row
   return (
     <dialog
       ref={ref}
-      className="frame-viewer"
+      className="m-auto w-[95vw] max-w-[min(1280px,95vw)] cursor-zoom-out rounded-xl border border-white/10 bg-zinc-950 p-3 text-white shadow-2xl"
       onClose={onClose}
       onClick={onClose}
       onKeyDown={(e) => {
@@ -73,19 +126,30 @@ function FrameViewer({ id, row, start, onClose, onPlay }: { id: string; row: Row
       }}
     >
       <img
+        className="block max-h-[calc(90vh-4rem)] w-full rounded-lg bg-black bg-contain bg-center bg-no-repeat object-contain"
         alt={`${row.rel}, frame ${i + 1} of ${FRAMES.length}`}
         src={thumbUrl(id, row, FRAMES[i], true)}
         style={{ backgroundImage: `url("${thumbUrl(id, row, FRAMES[i])}")` }}
       />
-      <div className="row" onClick={(e) => e.stopPropagation()}>
-        <button className="small" onClick={() => step(-1)} aria-label="Previous frame">←</button>
-        <span className="muted">
+      <div className="mt-3 flex cursor-default items-center gap-1" onClick={(e) => e.stopPropagation()}>
+        <Button size="icon-sm" variant="ghost" className={darkButton} onClick={() => step(-1)} aria-label="Previous frame">
+          <ChevronLeft />
+        </Button>
+        <span className="min-w-0 truncate px-1 text-sm text-white/70 tabular-nums">
           {row.rel} · {Math.round(FRAMES[i] * 100)}% in{row.length ? ` (${formatLength(row.length * FRAMES[i])})` : ''} · {i + 1}/{FRAMES.length}
         </span>
-        <button className="small" onClick={() => step(1)} aria-label="Next frame">→</button>
-        <span className="spacer" />
-        <button className="small" onClick={() => onPlay((row.length ?? 0) * FRAMES[i])}>▶ Play from here</button>
-        <button className="small" onClick={onClose}>Close</button>
+        <Button size="icon-sm" variant="ghost" className={darkButton} onClick={() => step(1)} aria-label="Next frame">
+          <ChevronRight />
+        </Button>
+        <span className="flex-1" />
+        <Button size="sm" className="shrink-0 bg-white text-zinc-950 hover:bg-white/85" onClick={() => onPlay((row.length ?? 0) * FRAMES[i])}>
+          <Play className="fill-current" />
+          Play from here
+        </Button>
+        <Button size="sm" variant="ghost" className={cn(darkButton, 'shrink-0')} onClick={onClose}>
+          <X />
+          Close
+        </Button>
       </div>
     </dialog>
   )
@@ -276,6 +340,9 @@ function VideoReview() {
     setError('')
     try {
       await saveVideo({ data: input })
+      toast.success(fromLibrary ? `Renaming ${rip.name} on the NAS` : `Saving ${title || rip.name}`, {
+        description: fromLibrary ? 'Running in the background: watch its progress in the corner.' : 'Queued: copying to the NAS in the background.',
+      })
       await done()
     } catch (e) {
       setError(errorText(e))
@@ -288,6 +355,7 @@ function VideoReview() {
     setBusy('reject')
     try {
       await rejectRip({ data: { kind: 'video', id: rip.id } })
+      toast('Moved to Rejected', { description: rip.name })
       await router.navigate({ to: '/' })
     } catch (e) {
       setError(errorText(e))
@@ -302,424 +370,571 @@ function VideoReview() {
   const dupeUnresolved = type === 'movie' && dupes.length > 0 && !versionLabel.trim() && !keepSeparate
   const canSave = !!plan && !plan.errors.length && !preview.data?.conflicts.length && !preview.data?.problems.length && !busy && !dupeUnresolved
 
+  const status: { tone: 'ok' | 'bad' | 'wait' | 'warn'; text: string } = busy === 'save'
+    ? { tone: 'wait', text: fromLibrary ? 'Renaming…' : 'Saving…' }
+    : preview.error
+      ? { tone: 'bad', text: "Couldn't work out the new file names (see above)." }
+      : !plan
+        ? { tone: 'wait', text: 'Working out the new file names…' }
+        : plan.errors.length || preview.data!.problems.length || preview.data!.conflicts.length
+          ? { tone: 'bad', text: 'Fix the problems under "Will be saved as" first.' }
+          : dupeUnresolved
+            ? { tone: 'warn', text: "This looks like a movie you already have: reject it, add a version label, or confirm it's a different movie (above)." }
+            : {
+                tone: 'ok',
+                text: `Ready to ${fromLibrary ? 'rename' : 'save'}: ${plan.moves.length} file${plan.moves.length === 1 ? '' : 's'} to ${type === 'movie' ? 'movies' : 'tv'}/`,
+              }
+
   return (
     <>
-      <h1>{rip.name}</h1>
-      {fromLibrary ? (
-        <p className="muted">
-          Already in the library at movies/{rip.name}. Saving renames and sorts these files on the NAS (nothing is copied or overwritten); titles marked "Not wanted" move to Rejected.
-        </p>
-      ) : (
-        <p className="muted">
-          {rip.kind === 'unidentified' ? 'ARM could not identify this disc.' : `ARM filed this as ${rip.kind}.`} Disc label: {rip.label || 'unknown'}
-          {rip.imdbId && ` · IMDb ${rip.imdbId}`}
-        </p>
-      )}
+      <PageHeader
+        title={rip.name}
+        icon={fromLibrary ? FolderOpen : Disc3}
+        description={
+          fromLibrary ? (
+            <>
+              Already in the library at <Mono>movies/{rip.name}</Mono>. Saving renames and sorts these files on the NAS (nothing is copied or overwritten); titles
+              marked "Not wanted" move to Rejected.
+            </>
+          ) : (
+            <>
+              {rip.kind === 'unidentified' ? 'ARM could not identify this disc.' : `ARM filed this as ${rip.kind}.`} Disc label: {rip.label || 'unknown'}
+              {rip.imdbId && ` · IMDb ${rip.imdbId}`}
+            </>
+          )
+        }
+        actions={
+          <>
+            {fromLibrary ? (
+              <Badge variant="secondary">In the library</Badge>
+            ) : (
+              <Badge variant="outline" className={cn(rip.kind === 'unidentified' && 'border-warning/30 bg-warning-soft text-warning')}>
+                {KIND_LABEL[rip.kind]}
+              </Badge>
+            )}
+            <Badge variant="secondary">
+              {rows.length} title{rows.length === 1 ? '' : 's'}
+            </Badge>
+          </>
+        }
+      />
 
-      {(dupes.length > 0 || history.length > 0) && (
-        <div className="banner warn">
-          <strong>This may already be on the NAS.</strong>
-          <ul>
-            {dupes.map((d) => (
-              <li key={d.name}>
-                movies/{d.name} ({d.files.join(', ') || 'no video files'})
-              </li>
-            ))}
-            {history.map((h) => (
-              <li key={h.id}>
-                This disc was saved before as {h.title} {h.year && `(${h.year})`} on {h.saved_at.slice(0, 10)}
-              </li>
-            ))}
-          </ul>
-          {type === 'movie'
-            ? `Reject this rip if it's the same disc. To keep both, give it a version label (e.g. "4K" or "Director's Cut"): it's saved next to the existing copy and Jellyfin shows both versions.`
-            : `Reject this rip if you've already saved this disc. Otherwise check the season and episode numbers below; nothing on the NAS is overwritten.`}
-          {type === 'movie' && dupes.length > 0 && (
-            <label className="inline" style={{ marginTop: '0.4rem' }}>
-              <input type="checkbox" checked={keepSeparate} onChange={(e) => setKeepSeparate(e.target.checked)} />
-              It's a different movie with the same title: save it as a separate movie
-            </label>
-          )}
-        </div>
-      )}
+      <div className="flex flex-col gap-5">
+        {(dupes.length > 0 || history.length > 0) && (
+          <Notice tone="warn" title="This may already be on the NAS.">
+            <ul>
+              {dupes.map((d) => (
+                <li key={d.name}>
+                  movies/{d.name} ({d.files.join(', ') || 'no video files'})
+                </li>
+              ))}
+              {history.map((h) => (
+                <li key={h.id}>
+                  This disc was saved before as {h.title} {h.year && `(${h.year})`} on {h.saved_at.slice(0, 10)}
+                </li>
+              ))}
+            </ul>
+            <p className="mt-2">
+              {type === 'movie'
+                ? `Reject this rip if it's the same disc. To keep both, give it a version label (e.g. "4K" or "Director's Cut"): it's saved next to the existing copy and Jellyfin shows both versions.`
+                : `Reject this rip if you've already saved this disc. Otherwise check the season and episode numbers below; nothing on the NAS is overwritten.`}
+            </p>
+            {type === 'movie' && dupes.length > 0 && (
+              <CheckField className="mt-2 font-medium text-foreground" checked={keepSeparate} onChange={(e) => setKeepSeparate(e.target.checked)}>
+                It's a different movie with the same title: save it as a separate movie
+              </CheckField>
+            )}
+          </Notice>
+        )}
 
-      <div className="two-col">
-        <section className="panel stack">
-          <div className="row">
-            <label className="inline">
-              <input type="radio" checked={type === 'movie'} onChange={() => changeType('movie')} /> Movie
-            </label>
-            <label className="inline">
-              <input type="radio" checked={type === 'tv'} onChange={() => changeType('tv')} /> TV show
-            </label>
-          </div>
-          <div className="row">
-            {poster && <img className="poster" src={poster} alt="" />}
-            <div className="stack" style={{ flex: 1 }}>
-              <label>
-                Title
-                <input value={title} onChange={(e) => setTitle(e.target.value)} />
-              </label>
-              <div className="row">
-                <label>
-                  Year
-                  <input value={year} onChange={(e) => setYear(e.target.value)} size={6} />
-                </label>
-                {type === 'movie' && (
-                  <label>
-                    Version label (optional)
-                    <input value={versionLabel} onChange={(e) => setVersionLabel(e.target.value)} placeholder="4K, Director's Cut" />
-                  </label>
-                )}
+        <div className="grid items-start gap-5 md:grid-cols-2">
+          <Section step={1} title="What is it?" bodyClassName="flex flex-col gap-4">
+            <Segmented label="Movie or TV show" options={TYPE_OPTIONS} value={type} onChange={changeType} />
+            <div className="flex gap-4">
+              {poster && <img className="h-36 w-24 shrink-0 animate-in rounded-lg bg-muted object-cover shadow-md fade-in" src={poster} alt="" />}
+              <div className="flex min-w-0 flex-1 flex-col gap-3">
+                <Field label="Title">
+                  <Input value={title} onChange={(e) => setTitle(e.target.value)} />
+                </Field>
+                <div className="flex flex-wrap gap-3">
+                  <Field label="Year" className="w-24">
+                    <Input value={year} onChange={(e) => setYear(e.target.value)} inputMode="numeric" />
+                  </Field>
+                  {type === 'movie' && (
+                    <Field label="Version label (optional)" className="min-w-40 flex-1">
+                      <Input value={versionLabel} onChange={(e) => setVersionLabel(e.target.value)} placeholder="4K, Director's Cut" />
+                    </Field>
+                  )}
+                </div>
+                <CheckField checked={includeTmdbId} onChange={(e) => setIncludeTmdbId(e.target.checked)}>
+                  Add [tmdbid-…] to the folder name{' '}
+                  <span className="text-muted-foreground">{tmdbId ? `(${tmdbId})` : '(pick a TMDb match)'}</span>
+                </CheckField>
               </div>
-              <label className="inline">
-                <input type="checkbox" checked={includeTmdbId} onChange={(e) => setIncludeTmdbId(e.target.checked)} />
-                Add [tmdbid-…] to the folder name {tmdbId ? `(${tmdbId})` : '(pick a TMDb match)'}
-              </label>
             </div>
-          </div>
-          {type === 'tv' && (
-            <div className="row">
-              <label>
-                Season
-                <input type="number" min={0} value={season} onChange={(e) => setSeason(Number(e.target.value))} style={{ width: 80 }} />
-              </label>
-              <label>
-                First episode on this disc
-                <input
-                  type="number"
-                  min={1}
-                  value={first}
-                  onChange={(e) => {
-                    setFirstEpisode(Number(e.target.value))
-                    // renumber in the current order from the new first episode
-                    setRows((rs) => {
-                      const sorted = rs.filter((r) => r.role === 'episode').sort((a, b) => epKey(a) - epKey(b))
-                      return rs.map((r) => (r.role === 'episode' ? { ...r, episode: undefined, order: sorted.findIndex((x) => x.rel === r.rel) } : r))
-                    })
+            {type === 'tv' && (
+              <div className="flex flex-wrap items-end gap-3 rounded-lg bg-muted/60 p-3">
+                <Field label="Season" className="w-24">
+                  <Input type="number" min={0} value={season} onChange={(e) => setSeason(Number(e.target.value))} />
+                </Field>
+                <Field label="First episode on this disc" className="w-44">
+                  <Input
+                    type="number"
+                    min={1}
+                    value={first}
+                    onChange={(e) => {
+                      setFirstEpisode(Number(e.target.value))
+                      // renumber in the current order from the new first episode
+                      setRows((rs) => {
+                        const sorted = rs.filter((r) => r.role === 'episode').sort((a, b) => epKey(a) - epKey(b))
+                        return rs.map((r) => (r.role === 'episode' ? { ...r, episode: undefined, order: sorted.findIndex((x) => x.rel === r.rel) } : r))
+                      })
+                    }}
+                  />
+                </Field>
+                {tmdbId && (
+                  <CheckField className="pb-2" checked={useEpisodeNames} onChange={(e) => setUseEpisodeNames(e.target.checked)}>
+                    Episode names from TMDb
+                  </CheckField>
+                )}
+                {nextEp > 1 && firstEpisode === null && <p className="w-full text-xs text-muted-foreground">Season {season} has episodes up to E{nextEp - 1} on the NAS.</p>}
+              </div>
+            )}
+          </Section>
+
+          <Section step={2} title="Look up on TMDb" bodyClassName="flex flex-col gap-3">
+            {!session.config.tmdbConfigured ? (
+              <Notice tone="info">Set TMDB_API_KEY in .env to search titles and get episode names.</Notice>
+            ) : (
+              <>
+                <form
+                  className="flex gap-2"
+                  onSubmit={(e) => {
+                    e.preventDefault()
+                    void search()
                   }}
-                  style={{ width: 100 }}
-                />
-              </label>
-              {nextEp > 1 && firstEpisode === null && <span className="muted">Season {season} has episodes up to E{nextEp - 1} on the NAS.</span>}
-              {tmdbId && (
-                <label className="inline">
-                  <input type="checkbox" checked={useEpisodeNames} onChange={(e) => setUseEpisodeNames(e.target.checked)} />
-                  Episode names from TMDb
-                </label>
+                >
+                  <div className="relative min-w-0 flex-1">
+                    <Search className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-muted-foreground" aria-hidden />
+                    <Input value={query} onChange={(e) => setQuery(e.target.value)} className="pl-9" aria-label="Search TMDb" />
+                  </div>
+                  <Button type="submit" variant="secondary">
+                    <Search />
+                    Search
+                  </Button>
+                </form>
+                <div className="-mx-1 flex max-h-[520px] flex-col gap-2 overflow-auto px-1 py-1">
+                  {results?.length === 0 && <p className="py-4 text-center text-sm text-muted-foreground">No results.</p>}
+                  {results === null && <p className="py-4 text-center text-sm text-muted-foreground">Search to find the movie or show and fill in its title, year and TMDb id.</p>}
+                  {results?.map((r) => {
+                    const selected = tmdbId === r.id
+                    return (
+                      <button
+                        key={r.id}
+                        type="button"
+                        aria-pressed={selected}
+                        className={cn(
+                          'relative flex w-full items-start gap-3 rounded-lg border bg-card p-2.5 text-left transition-all hover:border-primary/40 hover:bg-accent/40 focus-visible:ring-[3px] focus-visible:ring-ring/50 focus-visible:outline-none',
+                          selected && 'border-primary bg-accent/50 ring-2 ring-primary',
+                        )}
+                        onClick={() => {
+                          setTitle(r.title)
+                          setYear(r.year)
+                          setTmdbId(r.id)
+                          setPoster(r.poster)
+                        }}
+                      >
+                        {r.poster ? (
+                          <img className="h-[72px] w-12 shrink-0 rounded-md bg-muted object-cover" src={r.poster} alt="" loading="lazy" />
+                        ) : (
+                          <div className="flex h-[72px] w-12 shrink-0 items-center justify-center rounded-md bg-muted text-muted-foreground">
+                            <Film className="size-5" />
+                          </div>
+                        )}
+                        <div className="flex min-w-0 flex-col gap-0.5 pr-6">
+                          <strong className="leading-snug">
+                            {r.title} {r.year && <span className="font-normal text-muted-foreground">({r.year})</span>}
+                          </strong>
+                          <span className="line-clamp-2 text-xs text-muted-foreground">{r.overview.slice(0, 160)}</span>
+                        </div>
+                        {selected && (
+                          <span className="absolute top-2 right-2 flex size-5 animate-pop items-center justify-center rounded-full bg-primary text-primary-foreground">
+                            <Check className="size-3.5" />
+                          </span>
+                        )}
+                      </button>
+                    )
+                  })}
+                </div>
+              </>
+            )}
+          </Section>
+        </div>
+
+        <Section step={3} title="TheDiscDB" description="names, types and episode numbers for this disc's titles" bodyClassName="flex flex-col gap-3">
+          {!title.trim() && <p className="text-sm text-muted-foreground">Set a title to look this disc up.</p>}
+          {title.trim() && disc.loading && (
+            <p className="flex items-center gap-2 text-sm text-muted-foreground">
+              <Spinner />
+              Looking up "{title}"…
+            </p>
+          )}
+          {disc.error && <ErrorText>{disc.error}</ErrorText>}
+          {title.trim() && !disc.loading && !disc.error && matches.length === 0 && (
+            <p className="text-sm text-muted-foreground">
+              No matching disc on TheDiscDB (or not this edition). Type names below; you can also add the disc at{' '}
+              <a href="https://thediscdb.com" target="_blank" rel="noreferrer" className="font-medium text-primary hover:underline">
+                thediscdb.com
+              </a>
+              .
+            </p>
+          )}
+          {matches.length > 0 && (
+            <div className="flex flex-wrap items-center gap-2">
+              <div className="min-w-0 flex-1 basis-72 [&>[data-slot=native-select-wrapper]]:w-full">
+                <NativeSelect aria-label="TheDiscDB disc" value={discPick} onChange={(e) => setDiscPick(Number(e.target.value))}>
+                  {matches.map((m, i) => (
+                    <NativeSelectOption key={i} value={i}>
+                      {m.media} {m.year ? `(${m.year})` : ''} — {m.release} / {m.disc} [{m.format}]: {m.named} of {m.total} titles named
+                    </NativeSelectOption>
+                  ))}
+                </NativeSelect>
+              </div>
+              <Button onClick={() => applyMatch(discPick)} disabled={discApplied === discPick}>
+                {discApplied === discPick ? <Check /> : <Database />}
+                {discApplied === discPick ? 'Applied' : 'Apply'}
+              </Button>
+              {discApplied !== null && (
+                <Button variant="outline" onClick={clearMatch}>
+                  Clear
+                </Button>
               )}
             </div>
           )}
-        </section>
-
-        <section className="panel stack">
-          <h3 style={{ margin: 0 }}>Look up on TMDb</h3>
-          {!session.config.tmdbConfigured ? (
-            <p className="muted">Set TMDB_API_KEY in .env to search titles and get episode names.</p>
-          ) : (
-            <>
-              <form
-                className="row"
-                onSubmit={(e) => {
-                  e.preventDefault()
-                  void search()
-                }}
-              >
-                <input value={query} onChange={(e) => setQuery(e.target.value)} style={{ flex: 1 }} />
-                <button type="submit">Search</button>
-              </form>
-              <div className="pick-list">
-                {results?.length === 0 && <p className="muted">No results.</p>}
-                {results?.map((r) => (
-                  <button
-                    key={r.id}
-                    className={`pick ${tmdbId === r.id ? 'selected' : ''}`}
-                    onClick={() => {
-                      setTitle(r.title)
-                      setYear(r.year)
-                      setTmdbId(r.id)
-                      setPoster(r.poster)
-                    }}
-                  >
-                    {r.poster ? <img className="poster" src={r.poster} alt="" /> : <div className="poster" />}
-                    <div className="stack" style={{ gap: 2 }}>
-                      <strong>
-                        {r.title} {r.year && `(${r.year})`}
-                      </strong>
-                      <span className="muted">{r.overview.slice(0, 160)}</span>
-                    </div>
-                  </button>
-                ))}
-              </div>
-            </>
+          {discApplied !== null && matches[discApplied] && (
+            <Notice tone="ok">
+              Filled in from {matches[discApplied].release} / {matches[discApplied].disc}. Titles are matched by length and order on the disc; check anything marked
+              below.
+            </Notice>
           )}
-        </section>
-      </div>
+        </Section>
 
-      <section className="panel stack">
-        <div className="row">
-          <h3 style={{ margin: 0 }}>TheDiscDB</h3>
-          <span className="muted">names, types and episode numbers for this disc's titles</span>
-        </div>
-        {!title.trim() && <p className="muted" style={{ margin: 0 }}>Set a title to look this disc up.</p>}
-        {title.trim() && disc.loading && <p className="muted" style={{ margin: 0 }}>Looking up "{title}"…</p>}
-        {disc.error && <div className="error">{disc.error}</div>}
-        {title.trim() && !disc.loading && !disc.error && matches.length === 0 && (
-          <p className="muted" style={{ margin: 0 }}>
-            No matching disc on TheDiscDB (or not this edition). Type names below; you can also add the disc at{' '}
-            <a href="https://thediscdb.com" target="_blank" rel="noreferrer">
-              thediscdb.com
-            </a>
-            .
-          </p>
-        )}
-        {matches.length > 0 && (
-          <div className="row">
-            <select value={discPick} onChange={(e) => setDiscPick(Number(e.target.value))} style={{ flex: 1, minWidth: 0 }}>
-              {matches.map((m, i) => (
-                <option key={i} value={i}>
-                  {m.media} {m.year ? `(${m.year})` : ''} — {m.release} / {m.disc} [{m.format}]: {m.named} of {m.total} titles named
-                </option>
-              ))}
-            </select>
-            <button className="primary" onClick={() => applyMatch(discPick)} disabled={discApplied === discPick}>
-              {discApplied === discPick ? 'Applied' : 'Apply'}
-            </button>
-            {discApplied !== null && <button onClick={clearMatch}>Clear</button>}
-          </div>
-        )}
-        {discApplied !== null && matches[discApplied] && (
-          <p className="muted" style={{ margin: 0 }}>
-            Filled in from {matches[discApplied].release} / {matches[discApplied].disc}. Titles are matched by length and order on the disc; check anything marked below.
-          </p>
-        )}
-      </section>
-
-      <section className="panel">
-        <h3 style={{ marginTop: 0 }}>Titles on the disc</h3>
-        {session.config.discViewerPort > 0 && !fromLibrary && (
-          <p className="muted">
-            Not sure which file is which? Put the disc back in the drive and open the{' '}
-            <ExternalLink port={session.config.discViewerPort} label="disc viewer" />: pick an item in the disc's menu, then find the file with the same length here
-            (hover a length for the exact time).
-          </p>
-        )}
-        <table>
-          <thead>
-            <tr>
-              <th>Preview</th>
-              <th>File</th>
-              <th>Length</th>
-              <th>Size</th>
-              <th>What is it?</th>
-              {type === 'tv' && <th>Episode</th>}
-              <th>Name</th>
-            </tr>
-          </thead>
-          <tbody>
-            {rows.map((r) => {
-              const epIndex = episodeRows.findIndex((e) => e.rel === r.rel)
-              const epNo = r.role === 'episode' ? episodeNumber(r) : 0
-              const saved = SAVED_ROLES.includes(r.role)
-              const list = tracks[r.rel]
-              return (
-                <Fragment key={r.rel}>
-                  <tr className={audioFor === r.rel && saved ? 'has-tracks' : undefined}>
-                    <td>
-                      <div className="thumbs">
-                        {FRAMES.map((p, i) => (
-                          <button key={p} type="button" title="Show larger" onClick={() => setZoom({ rel: r.rel, frame: i })}>
-                            <img loading="lazy" alt={`${r.rel}, frame ${i + 1}`} src={thumbUrl(rip.id, r, p)} />
-                          </button>
-                        ))}
-                        <button type="button" className="play" title="Watch this title" aria-label={`Watch ${r.rel}`} onClick={() => setWatch({ rel: r.rel, start: 0 })}>
-                          ▶
-                        </button>
-                      </div>
-                    </td>
-                    <td>
-                      {r.rel}
-                      {r.note && <div className="muted" style={{ fontSize: '0.8rem', maxWidth: 260 }}>{r.note}</div>}
-                    </td>
-                    <td className="num" title={formatClock(r.length)}>
-                      {formatLength(r.length)}
-                    </td>
-                    <td className="num">{formatSize(r.size)}</td>
-                    <td>
-                      <div className="stack" style={{ gap: 4 }}>
-                        <select value={r.role} onChange={(e) => setRow(r.rel, { role: e.target.value as VideoRole })}>
-                          {ROLE_OPTIONS[type].map((o) => (
-                            <option key={o.value} value={o.value}>
-                              {o.label}
-                            </option>
+        <Section step={4} title="Titles on the disc" bodyClassName="flex flex-col gap-3 p-0 pb-4">
+          {session.config.discViewerPort > 0 && !fromLibrary && (
+            <Notice tone="info" className="mx-5 mt-4">
+              Not sure which file is which? Put the disc back in the drive and open the{' '}
+              <ExternalLink port={session.config.discViewerPort} label="disc viewer" className="text-current" />: pick an item in the disc's menu, then find the file with
+              the same length here (hover a length for the exact time).
+            </Notice>
+          )}
+          <Table>
+            <TableHeader>
+              <TableRow className="hover:bg-transparent">
+                <TableHead className="pl-5">Preview</TableHead>
+                <TableHead>File</TableHead>
+                <TableHead>Length</TableHead>
+                <TableHead>Size</TableHead>
+                <TableHead>What is it?</TableHead>
+                {type === 'tv' && <TableHead>Episode</TableHead>}
+                <TableHead className="pr-5">Name</TableHead>
+              </TableRow>
+            </TableHeader>
+            <TableBody>
+              {rows.map((r) => {
+                const epIndex = episodeRows.findIndex((e) => e.rel === r.rel)
+                const epNo = r.role === 'episode' ? episodeNumber(r) : 0
+                const saved = SAVED_ROLES.includes(r.role)
+                const list = tracks[r.rel]
+                const open = audioFor === r.rel && saved
+                const unwanted = !saved
+                return (
+                  <Fragment key={r.rel}>
+                    <TableRow className={cn('align-top', open && 'border-b-0 bg-muted/30', unwanted && 'text-muted-foreground')}>
+                      <TableCell className="pl-5">
+                        <div className={cn('flex gap-1.5 transition-opacity', unwanted && 'opacity-50 hover:opacity-100')}>
+                          {FRAMES.map((p, i) => (
+                            <button
+                              key={p}
+                              type="button"
+                              title="Show larger"
+                              className="cursor-zoom-in overflow-hidden rounded-md leading-none ring-primary ring-offset-2 ring-offset-card transition-all hover:ring-2 focus-visible:ring-2 focus-visible:outline-none"
+                              onClick={() => setZoom({ rel: r.rel, frame: i })}
+                            >
+                              <img className="h-[54px] w-24 bg-black object-cover" loading="lazy" alt={`${r.rel}, frame ${i + 1}`} src={thumbUrl(rip.id, r, p)} />
+                            </button>
                           ))}
-                        </select>
-                        {r.role === 'extra' && (
-                          <select value={r.extraFolder} onChange={(e) => setRow(r.rel, { extraFolder: e.target.value as ExtraFolder })}>
-                            {EXTRA_FOLDERS.map((f) => (
-                              <option key={f} value={f}>
-                                {f}/
-                              </option>
-                            ))}
-                          </select>
-                        )}
-                        {saved && (
                           <button
                             type="button"
-                            className={`small audio-toggle${r.audio ? ' trimmed' : ''}`}
-                            aria-expanded={audioFor === r.rel}
-                            title="Choose which audio tracks the saved file keeps"
-                            onClick={() => toggleAudioList(r.rel)}
+                            className="flex h-[54px] w-10 shrink-0 items-center justify-center rounded-md bg-muted text-foreground transition-colors hover:bg-primary hover:text-primary-foreground focus-visible:bg-primary focus-visible:text-primary-foreground focus-visible:outline-none"
+                            title="Watch this title"
+                            aria-label={`Watch ${r.rel}`}
+                            onClick={() => setWatch({ rel: r.rel, start: 0 })}
                           >
-                            {audioSummary(r.audio, Array.isArray(list) ? list.length : null)} {audioFor === r.rel ? '▴' : '▾'}
+                            <Play className="size-4 fill-current" />
                           </button>
-                        )}
-                      </div>
-                    </td>
-                    {type === 'tv' && (
-                      <td className="num">
-                        {r.role === 'episode' && (
-                          <div className="row" style={{ flexWrap: 'nowrap', gap: 4 }}>
-                            <span>S{String(season).padStart(2, '0')}E</span>
-                            <input
-                              type="number"
-                              min={1}
-                              value={epNo}
-                              onChange={(e) => setRow(r.rel, { episode: Number(e.target.value) })}
-                              style={{ width: 56 }}
-                              title="Episode number"
-                            />
-                            <button className="small" disabled={epIndex === 0} onClick={() => move(r.rel, -1)} title="Earlier episode">
-                              ↑
-                            </button>
-                            <button className="small" disabled={epIndex === episodeRows.length - 1} onClick={() => move(r.rel, 1)} title="Later episode">
-                              ↓
-                            </button>
+                        </div>
+                      </TableCell>
+                      <TableCell className="whitespace-normal">
+                        <Mono className="text-foreground">{r.rel}</Mono>
+                        {r.note && (
+                          <div className="mt-1 flex max-w-64 items-start gap-1 text-xs text-warning">
+                            <CircleAlert className="mt-0.5 size-3 shrink-0" aria-hidden />
+                            {r.note}
                           </div>
                         )}
-                      </td>
-                    )}
-                    <td>
-                      {(r.role === 'extra' || r.role === 'episode') && (
-                        <input
-                          value={r.name}
-                          onChange={(e) => setRow(r.rel, { name: e.target.value })}
-                          placeholder={r.role === 'episode' ? episodeNames[epNo] || 'Episode name' : (r.rel.split('/').pop() ?? '').replace(/\.[^.]+$/, '')}
-                          style={{ width: '100%', minWidth: 160 }}
-                        />
-                      )}
-                    </td>
-                  </tr>
-                  {audioFor === r.rel && saved && (
-                    <tr className="audio-tracks">
-                      <td colSpan={type === 'tv' ? 7 : 6}>
-                        <div className="stack" style={{ gap: 6 }}>
-                          <div className="row">
-                            <strong>Audio tracks to keep in {r.rel}</strong>
-                            <span style={{ flex: 1 }} />
-                            <button type="button" className="small" disabled={!r.audio} onClick={() => setRow(r.rel, { audio: undefined })}>
-                              Keep all
-                            </button>
-                            <button type="button" className="small" onClick={() => setAudioFor(null)}>
-                              Done
-                            </button>
-                          </div>
-                          {list === undefined && <p className="muted" style={{ margin: 0 }}>Reading the audio tracks…</p>}
-                          {list === 'error' && (
-                            <div className="error">
-                              Couldn't read this title's audio tracks.{' '}
-                              <button type="button" className="small" onClick={() => loadTracks(r.rel)}>
-                                Try again
-                              </button>
+                      </TableCell>
+                      <TableCell className="tabular-nums" title={formatClock(r.length)}>
+                        {formatLength(r.length)}
+                      </TableCell>
+                      <TableCell className="text-muted-foreground tabular-nums">{formatSize(r.size)}</TableCell>
+                      <TableCell>
+                        <div className="flex flex-col items-start gap-1.5">
+                          <NativeSelect size="sm" aria-label={`What ${r.rel} is`} value={r.role} onChange={(e) => setRow(r.rel, { role: e.target.value as VideoRole })} className="min-w-40">
+                            {ROLE_OPTIONS[type].map((o) => (
+                              <NativeSelectOption key={o.value} value={o.value}>
+                                {o.label}
+                              </NativeSelectOption>
+                            ))}
+                          </NativeSelect>
+                          {r.role === 'extra' && (
+                            <NativeSelect
+                              size="sm"
+                              aria-label={`Bonus feature folder for ${r.rel}`}
+                              value={r.extraFolder}
+                              onChange={(e) => setRow(r.rel, { extraFolder: e.target.value as ExtraFolder })}
+                              className="min-w-40 font-mono text-xs"
+                            >
+                              {EXTRA_FOLDERS.map((f) => (
+                                <NativeSelectOption key={f} value={f}>
+                                  {f}/
+                                </NativeSelectOption>
+                              ))}
+                            </NativeSelect>
+                          )}
+                          {saved && (
+                            <Button
+                              type="button"
+                              size="xs"
+                              variant={r.audio ? 'secondary' : 'ghost'}
+                              className={cn('text-muted-foreground', r.audio && 'bg-accent text-accent-foreground')}
+                              aria-expanded={audioFor === r.rel}
+                              title="Choose which audio tracks the saved file keeps"
+                              onClick={() => toggleAudioList(r.rel)}
+                            >
+                              <AudioLines />
+                              {audioSummary(r.audio, Array.isArray(list) ? list.length : null)}
+                              <ChevronDown className={cn('transition-transform', audioFor === r.rel && 'rotate-180')} />
+                            </Button>
+                          )}
+                        </div>
+                      </TableCell>
+                      {type === 'tv' && (
+                        <TableCell>
+                          {r.role === 'episode' && (
+                            <div className="flex items-center gap-1 tabular-nums">
+                              <span className="text-xs font-medium text-muted-foreground">S{String(season).padStart(2, '0')}E</span>
+                              <Input
+                                type="number"
+                                min={1}
+                                value={epNo}
+                                onChange={(e) => setRow(r.rel, { episode: Number(e.target.value) })}
+                                className="h-8 w-16 px-2"
+                                title="Episode number"
+                                aria-label={`Episode number of ${r.rel}`}
+                              />
+                              <Button size="icon-sm" variant="ghost" disabled={epIndex === 0} onClick={() => move(r.rel, -1)} title="Earlier episode" aria-label="Earlier episode">
+                                <ChevronUp />
+                              </Button>
+                              <Button
+                                size="icon-sm"
+                                variant="ghost"
+                                disabled={epIndex === episodeRows.length - 1}
+                                onClick={() => move(r.rel, 1)}
+                                title="Later episode"
+                                aria-label="Later episode"
+                              >
+                                <ChevronDown />
+                              </Button>
                             </div>
                           )}
-                          {Array.isArray(list) && list.length === 0 && <p className="muted" style={{ margin: 0 }}>This title has no audio tracks.</p>}
-                          {Array.isArray(list) &&
-                            list.map((t) => (
-                              <div className="row track" key={t.index}>
-                                <label className="inline">
-                                  <input type="checkbox" checked={!r.audio || r.audio.includes(t.index)} onChange={(e) => setTrack(r, t.index, e.target.checked, list.length)} />
-                                  Audio {t.index + 1}: {t.label}
-                                </label>
-                                <button type="button" className="small" title="Play this title with this audio track" onClick={() => setWatch({ rel: r.rel, start: 0, audio: t.index })}>
-                                  ▶ Listen
-                                </button>
-                                {list.length > 1 && (
-                                  <button
-                                    type="button"
-                                    className="small"
-                                    disabled={r.audio?.length === 1 && r.audio[0] === t.index}
-                                    onClick={() => setRow(r.rel, { audio: [t.index] })}
-                                  >
-                                    Only this one
-                                  </button>
-                                )}
+                        </TableCell>
+                      )}
+                      <TableCell className="pr-5">
+                        {(r.role === 'extra' || r.role === 'episode') && (
+                          <Input
+                            value={r.name}
+                            aria-label={`Name for ${r.rel}`}
+                            onChange={(e) => setRow(r.rel, { name: e.target.value })}
+                            placeholder={r.role === 'episode' ? episodeNames[epNo] || 'Episode name' : (r.rel.split('/').pop() ?? '').replace(/\.[^.]+$/, '')}
+                            className="h-8 min-w-44"
+                          />
+                        )}
+                      </TableCell>
+                    </TableRow>
+                    {open && (
+                      <TableRow className="bg-muted/30 hover:bg-muted/30">
+                        <TableCell colSpan={type === 'tv' ? 7 : 6} className="px-5 pt-0 pb-4 whitespace-normal">
+                          <div className="flex animate-in flex-col gap-3 rounded-lg border bg-card p-4 shadow-xs fade-in slide-in-from-top-1">
+                            <div className="flex flex-wrap items-center gap-2">
+                              <AudioLines className="size-4 text-primary" aria-hidden />
+                              <strong className="min-w-0 text-sm break-all">Audio tracks to keep in {r.rel}</strong>
+                              <span className="flex-1" />
+                              <Button type="button" size="sm" variant="outline" disabled={!r.audio} onClick={() => setRow(r.rel, { audio: undefined })}>
+                                Keep all
+                              </Button>
+                              <Button type="button" size="sm" onClick={() => setAudioFor(null)}>
+                                <Check />
+                                Done
+                              </Button>
+                            </div>
+                            {list === undefined && (
+                              <p className="flex items-center gap-2 text-sm text-muted-foreground">
+                                <Spinner />
+                                Reading the audio tracks…
+                              </p>
+                            )}
+                            {list === 'error' && (
+                              <div className="flex flex-wrap items-center gap-2">
+                                <ErrorText>Couldn't read this title's audio tracks.</ErrorText>
+                                <Button type="button" size="xs" variant="outline" onClick={() => loadTracks(r.rel)}>
+                                  Try again
+                                </Button>
                               </div>
-                            ))}
-                          <p className="muted" style={{ margin: 0 }}>
-                            The saved file keeps the video, subtitles and chapters with only the ticked audio tracks, and the first ticked one plays by default.
-                            Nothing is re-encoded, so it takes about as long as copying the file.
-                            {fromLibrary && ' The file on the NAS is rewritten: the other tracks are removed from it.'}
-                          </p>
-                        </div>
-                      </td>
-                    </tr>
-                  )}
-                </Fragment>
-              )
-            })}
-          </tbody>
-        </table>
-        {type === 'tv' && <p className="muted">Check the order against the episode list: disc order is usually, but not always, episode order.</p>}
-      </section>
+                            )}
+                            {Array.isArray(list) && list.length === 0 && <p className="text-sm text-muted-foreground">This title has no audio tracks.</p>}
+                            {Array.isArray(list) && list.length > 0 && (
+                              <ul className="divide-y rounded-md border">
+                                {list.map((t) => {
+                                  const kept = !r.audio || r.audio.includes(t.index)
+                                  return (
+                                    <li key={t.index} className={cn('flex flex-wrap items-center gap-2 px-3 py-2 transition-colors', kept ? 'bg-card' : 'bg-muted/50 text-muted-foreground')}>
+                                      <CheckField className="min-w-0 flex-1" checked={kept} onChange={(e) => setTrack(r, t.index, e.target.checked, list.length)}>
+                                        <span className="font-medium">Audio {t.index + 1}:</span> {t.label}
+                                      </CheckField>
+                                      <Button type="button" size="xs" variant="ghost" title="Play this title with this audio track" onClick={() => setWatch({ rel: r.rel, start: 0, audio: t.index })}>
+                                        <Headphones />
+                                        Listen
+                                      </Button>
+                                      {list.length > 1 && (
+                                        <Button
+                                          type="button"
+                                          size="xs"
+                                          variant="outline"
+                                          disabled={r.audio?.length === 1 && r.audio[0] === t.index}
+                                          onClick={() => setRow(r.rel, { audio: [t.index] })}
+                                        >
+                                          Only this one
+                                        </Button>
+                                      )}
+                                    </li>
+                                  )
+                                })}
+                              </ul>
+                            )}
+                            <p className="text-xs text-muted-foreground">
+                              The saved file keeps the video, subtitles and chapters with only the ticked audio tracks, and the first ticked one plays by default.
+                              Nothing is re-encoded, so it takes about as long as copying the file.
+                              {fromLibrary && ' The file on the NAS is rewritten: the other tracks are removed from it.'}
+                            </p>
+                          </div>
+                        </TableCell>
+                      </TableRow>
+                    )}
+                  </Fragment>
+                )
+              })}
+            </TableBody>
+          </Table>
+          {type === 'tv' && <p className="px-5 text-sm text-muted-foreground">Check the order against the episode list: disc order is usually, but not always, episode order.</p>}
+        </Section>
 
-      <section className="panel stack">
-        <h3 style={{ margin: 0 }}>Will be saved as</h3>
-        {preview.error && <div className="error">{preview.error}</div>}
-        {plan && (
-          <>
-            {plan.errors.map((e) => (
-              <div key={e} className="error">
-                {e}
-              </div>
-            ))}
-            {preview.data!.problems.map((p) => (
-              <div key={p} className="banner bad">
-                {p}
-              </div>
-            ))}
-            {preview.data!.conflicts.length > 0 && (
-              <div className="banner bad">
-                Already on the NAS (nothing will be overwritten): {preview.data!.conflicts.join(', ')}
-              </div>
-            )}
-            <div className="paths">
-              {plan.moves
-                .map((m) => {
-                  const audio = m.audio ? `  (audio ${m.audio.length === 1 ? 'track' : 'tracks'} ${m.audio.map((a) => a + 1).join(', ')} only)` : ''
-                  return `${m.rel}  →  ${type === 'movie' ? 'movies' : 'tv'}/${m.dest}${audio}`
-                })
-                .join('\n')}
-              {plan.reject.length > 0 && `\n\nMoved to Rejected: ${plan.reject.join(', ')}`}
-            </div>
-          </>
-        )}
-        {error && <div className="error">{error}</div>}
-        {dupeUnresolved && <div className="muted">This looks like a movie you already have: reject it, add a version label, or confirm it's a different movie (above).</div>}
-        <div className="row">
-          <button className="primary" disabled={!canSave} onClick={save}>
-            {busy === 'save' ? 'Saving…' : fromLibrary ? 'Rename on NAS' : 'Save to NAS'}
-          </button>
-          {!fromLibrary && (
-            <button className="danger" disabled={!!busy} onClick={reject}>
-              Reject rip
-            </button>
+        <Section step={5} title="Will be saved as" bodyClassName="flex flex-col gap-3">
+          {preview.error && <ErrorText>{preview.error}</ErrorText>}
+          {!plan && !preview.error && (
+            <p className="flex items-center gap-2 text-sm text-muted-foreground">
+              <Spinner />
+              Working out the new file names…
+            </p>
           )}
-          <button disabled={!!busy} onClick={() => done()}>
-            {fromLibrary ? 'Cancel' : 'Skip for now'}
-          </button>
+          {plan && (
+            <>
+              {plan.errors.map((e) => (
+                <Notice key={e} tone="bad">
+                  {e}
+                </Notice>
+              ))}
+              {preview.data!.problems.map((p) => (
+                <Notice key={p} tone="bad">
+                  {p}
+                </Notice>
+              ))}
+              {preview.data!.conflicts.length > 0 && <Notice tone="bad">Already on the NAS (nothing will be overwritten): {preview.data!.conflicts.join(', ')}</Notice>}
+              {plan.moves.length > 0 && (
+                <div className="overflow-x-auto rounded-lg border bg-muted/50 p-3 font-mono text-[0.8rem] leading-relaxed">
+                  {plan.moves.map((m) => (
+                    <div key={m.rel} className="flex flex-wrap items-baseline gap-x-2">
+                      <span className="text-muted-foreground">{m.rel}</span>
+                      <ArrowRight className="size-3.5 shrink-0 self-center text-primary" aria-label="to" />
+                      <span className="font-medium break-all">
+                        {type === 'movie' ? 'movies' : 'tv'}/{m.dest}
+                      </span>
+                      {m.audio && (
+                        <span className="text-xs text-accent-foreground">
+                          (audio {m.audio.length === 1 ? 'track' : 'tracks'} {m.audio.map((a) => a + 1).join(', ')} only)
+                        </span>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              )}
+              {plan.reject.length > 0 && (
+                <p className="flex items-start gap-2 text-sm text-muted-foreground">
+                  <Ban className="mt-0.5 size-4 shrink-0" aria-hidden />
+                  <span>
+                    Moved to Rejected: <Mono>{plan.reject.join(', ')}</Mono>
+                  </span>
+                </p>
+              )}
+            </>
+          )}
+        </Section>
+
+        <div data-action-bar className="sticky bottom-4 z-20 flex flex-wrap items-center gap-x-4 gap-y-3 rounded-xl border bg-card/90 p-3 pl-4 shadow-lg backdrop-blur-lg supports-[backdrop-filter]:bg-card/80">
+          <div className="flex min-w-0 flex-1 basis-64 flex-col gap-1">
+            <div
+              role="status"
+              className={cn(
+                'flex items-start gap-2 text-sm font-medium',
+                status.tone === 'ok' && 'text-success',
+                status.tone === 'bad' && 'text-destructive',
+                status.tone === 'warn' && 'text-warning',
+                status.tone === 'wait' && 'text-muted-foreground',
+              )}
+            >
+              {status.tone === 'ok' && <CircleCheck className="mt-0.5 size-4 shrink-0" aria-hidden />}
+              {(status.tone === 'bad' || status.tone === 'warn') && <CircleAlert className="mt-0.5 size-4 shrink-0" aria-hidden />}
+              {status.tone === 'wait' && <Spinner className="mt-0.5 shrink-0" />}
+              <span>{status.text}</span>
+            </div>
+            {error && <ErrorText>{error}</ErrorText>}
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <Button variant="ghost" disabled={!!busy} onClick={() => done()}>
+              {fromLibrary ? 'Cancel' : 'Skip for now'}
+            </Button>
+            {!fromLibrary && (
+              <Button variant="outline" className="border-destructive/40 text-destructive hover:bg-danger-soft hover:text-destructive" disabled={!!busy} onClick={reject}>
+                <Ban />
+                Reject rip
+              </Button>
+            )}
+            <Button size="lg" disabled={!canSave} onClick={save}>
+              {busy === 'save' ? <Spinner /> : <Save />}
+              {busy === 'save' ? 'Saving…' : fromLibrary ? 'Rename on NAS' : 'Save to NAS'}
+            </Button>
+          </div>
         </div>
-      </section>
+      </div>
       {zoom && rows.some((r) => r.rel === zoom.rel) && (
         <FrameViewer
           id={rip.id}

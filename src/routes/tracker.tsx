@@ -1,6 +1,13 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
 import { Link, createFileRoute } from '@tanstack/react-router'
+import { Check, Disc3, Download, ListChecks, ListPlus, Pencil, Plus, ScanBarcode, Search, Trash2, X } from 'lucide-react'
 import { ScanPanel } from '~/components/ScanPanel'
+import { EmptyState, ErrorText, Field, Notice, PageHeader, Section, Segmented } from '~/components/app'
+import { Badge } from '~/components/ui/badge'
+import { Button } from '~/components/ui/button'
+import { Input } from '~/components/ui/input'
+import { NativeSelect, NativeSelectOption } from '~/components/ui/native-select'
+import { Textarea } from '~/components/ui/textarea'
 import { useAction, useAsync } from '~/lib/hooks'
 import {
   COMMON_ISSUES,
@@ -21,6 +28,7 @@ import {
   type TrackerSort,
   type TrackerStatus,
 } from '~/lib/tracker'
+import { cn } from '~/lib/utils'
 import { addToTracker, deleteTrackerItem, getTracker, getTrackerLibrary, updateTrackerItem } from '~/server/fns'
 
 // Filters live in the address so a view (say, Needs attention) can be bookmarked. Defaults are left out.
@@ -34,10 +42,22 @@ export const Route = createFileRoute('/tracker')({
   }),
   loader: () => getTracker(),
   component: Tracker,
-  errorComponent: ({ error }) => <div className="banner bad">{(error as Error).message}</div>,
+  errorComponent: ({ error }) => <Notice tone="bad">{(error as Error).message}</Notice>,
 })
 
 const BLANK: TrackerInput = { kind: 'movie', title: '', year: '', edition: '', format: '', status: 'to_rip', issue: '', notes: '', upc: '' }
+
+/** Each status's colour: the dots in the filter, the row's status and the progress bar. */
+const STATUS_DOT: Record<TrackerStatus, string> = {
+  to_rip: 'bg-primary',
+  attention: 'bg-amber-500',
+  wanted: 'bg-violet-500',
+  done: 'bg-success',
+}
+
+function Dot({ status, className }: { status: TrackerStatus; className?: string }) {
+  return <span aria-hidden className={cn('inline-block size-2 shrink-0 rounded-full', STATUS_DOT[status], className)} />
+}
 
 function Tracker() {
   const items = Route.useLoaderData()
@@ -64,14 +84,16 @@ function Tracker() {
 
   return (
     <>
-      <h1>Ripping tracker</h1>
-      <p className="muted">
-        Your disc backlog: what's left to rip, what's done, what to buy, and rips that need another look. You keep this list by hand; saving a rip
-        doesn't change it.
-      </p>
+      <PageHeader
+        title="Ripping tracker"
+        icon={ListChecks}
+        description="Your disc backlog: what's left to rip, what's done, what to buy, and rips that need another look. You keep this list by hand; saving a rip doesn't change it."
+      />
 
-      {items.length > 0 && <Progress summary={summary} />}
-      <AddPanel />
+      <div className="flex flex-col gap-4">
+        {items.length > 0 && <Progress summary={summary} />}
+        <AddPanel />
+      </div>
       <datalist id="tracker-issues">
         {COMMON_ISSUES.map((i) => (
           <option key={i} value={i} />
@@ -79,61 +101,92 @@ function Tracker() {
       </datalist>
 
       {items.length === 0 ? (
-        <p className="muted">
-          Nothing on the list yet. Add each disc you own as <strong>To rip</strong>, discs you'd like as <strong>Want to buy</strong>, and finished ones as{' '}
-          <strong>Ripped</strong>. <strong>Several at once</strong> takes a pasted list, and <strong>Scan barcodes</strong> reads the barcodes on the cases with
-          your phone's camera.
-        </p>
+        <EmptyState icon={Disc3} title="Nothing on the list yet." className="mt-6">
+          Add each disc you own as <strong>To rip</strong>, discs you'd like as <strong>Want to buy</strong>, and finished ones as <strong>Ripped</strong>.{' '}
+          <strong>Several at once</strong> takes a pasted list, and <strong>Scan barcodes</strong> reads the barcodes on the cases with your phone's camera.
+        </EmptyState>
       ) : (
-        <>
-          <div className="row" role="group" aria-label="Show" style={{ margin: '1rem 0 0.5rem' }}>
-            <StatusButton label="All" count={counts.total} pressed={status === 'all'} onClick={() => setSearch({ status: undefined })} />
-            {TRACKER_STATUSES.map((s) => (
-              <StatusButton key={s} label={STATUS_LABEL[s]} count={counts.counts[s]} pressed={status === s} onClick={() => setSearch({ status: s })} />
-            ))}
-          </div>
-          <div className="row" style={{ marginBottom: '0.5rem' }}>
-            <input type="search" aria-label="Search the list" placeholder="Search titles and notes" value={q} onChange={(e) => setQ(e.target.value)} style={{ flex: 1, minWidth: 200 }} />
-            <label className="inline">
+        <div className="mt-8 flex flex-col gap-3">
+          <Segmented
+            label="Show"
+            value={status}
+            onChange={(s) => setSearch({ status: s === 'all' ? undefined : s })}
+            className="self-start"
+            options={[
+              [
+                'all',
+                <>
+                  All <Count n={counts.total} />
+                </>,
+              ],
+              ...TRACKER_STATUSES.map(
+                (s) =>
+                  [
+                    s,
+                    <>
+                      <Dot status={s} />
+                      {STATUS_LABEL[s]} <Count n={counts.counts[s]} />
+                    </>,
+                  ] as const,
+              ),
+            ]}
+          />
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="relative min-w-48 flex-1">
+              <Search className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-muted-foreground" aria-hidden />
+              <Input type="search" aria-label="Search the list" placeholder="Search titles and notes" value={q} onChange={(e) => setQ(e.target.value)} className="bg-card pl-9" />
+            </div>
+            <label className="flex items-center gap-2 text-sm text-muted-foreground">
               Type
-              <select value={kind} onChange={(e) => setSearch({ kind: e.target.value === 'all' ? undefined : (e.target.value as TrackerKind) })}>
-                <option value="all">Movies and TV</option>
-                <option value="movie">Movies</option>
-                <option value="tv">TV</option>
-              </select>
+              <NativeSelect value={kind} onChange={(e) => setSearch({ kind: e.target.value === 'all' ? undefined : (e.target.value as TrackerKind) })} className="bg-card">
+                <NativeSelectOption value="all">Movies and TV</NativeSelectOption>
+                <NativeSelectOption value="movie">Movies</NativeSelectOption>
+                <NativeSelectOption value="tv">TV</NativeSelectOption>
+              </NativeSelect>
             </label>
-            <label className="inline">
+            <label className="flex items-center gap-2 text-sm text-muted-foreground">
               Sort
-              <select value={sort} onChange={(e) => setSearch({ sort: e.target.value === 'updated' ? 'updated' : undefined })}>
-                <option value="title">Title</option>
-                <option value="updated">Last changed</option>
-              </select>
+              <NativeSelect value={sort} onChange={(e) => setSearch({ sort: e.target.value === 'updated' ? 'updated' : undefined })} className="bg-card">
+                <NativeSelectOption value="title">Title</NativeSelectOption>
+                <NativeSelectOption value="updated">Last changed</NativeSelectOption>
+              </NativeSelect>
             </label>
-            <button onClick={() => downloadCsv(rows)} disabled={!rows.length} title="Download the rows shown below as a spreadsheet (CSV)">
+            <Button variant="outline" onClick={() => downloadCsv(rows)} disabled={!rows.length} title="Download the rows shown below as a spreadsheet (CSV)">
+              <Download />
               Export CSV
-            </button>
+            </Button>
           </div>
           {libraryProblems.length > 0 && (
-            <div className="banner warn">
+            <Notice tone="warn">
               Couldn't check what's in the library, so some rows show ?:
               <ul>
                 {libraryProblems.map((p) => (
                   <li key={p}>{p}</li>
                 ))}
               </ul>
-            </div>
+            </Notice>
           )}
           {rows.length === 0 ? (
-            <p className="muted">Nothing matches.</p>
+            <EmptyState icon={Search} title="Nothing matches." />
           ) : (
-            <div className="table-wrap">
-              <table className="tracker">
+            <div className="overflow-x-auto rounded-xl border bg-card shadow-xs">
+              {/* Rows are plain <tr data-status><td><strong>: test/integration/tracker.test.ts reads them like that, so
+                  they're styled from here */}
+              <table
+                className={cn(
+                  'tracker w-full text-sm',
+                  '[&_th]:h-10 [&_th]:px-3 [&_th]:text-left [&_th]:text-xs [&_th]:font-medium [&_th]:whitespace-nowrap [&_th]:text-muted-foreground',
+                  '[&_thead_tr]:border-b [&_thead_tr]:bg-muted/40',
+                  '[&_td]:px-3 [&_td]:py-2.5 [&_td]:align-top [&_tbody_tr]:border-b [&_tbody_tr:last-child]:border-0 [&_tbody_tr]:transition-colors [&_tbody_tr:hover]:bg-muted/40',
+                  '[&_td_strong]:font-semibold',
+                )}
+              >
                 <thead>
                   <tr>
                     <th>Title</th>
                     <th>Format</th>
                     <th>Status</th>
-                    <th className="in-library">In library</th>
+                    <th className="text-center!">In library</th>
                     <th>Needs attention / notes</th>
                     <th>Changed</th>
                     <th />
@@ -147,84 +200,91 @@ function Tracker() {
               </table>
             </div>
           )}
-        </>
+        </div>
       )}
     </>
   )
 }
 
-function StatusButton({ label, count, pressed, onClick }: { label: string; count: number; pressed: boolean; onClick: () => void }) {
-  return (
-    <button className={pressed ? 'primary' : ''} aria-pressed={pressed} onClick={onClick}>
-      {label} <span className="count">{count}</span>
-    </button>
-  )
+function Count({ n }: { n: number }) {
+  return <span className="rounded-full bg-background/60 px-1.5 text-xs tabular-nums opacity-80">{n}</span>
 }
 
 function Progress({ summary }: { summary: ReturnType<typeof trackerSummary> }) {
   const { counts, owned, percentDone } = summary
+  // The bar shows the discs on hand: ripped, needing attention, and still to rip
+  const part = (n: number) => `${owned ? (n / owned) * 100 : 0}%`
   return (
-    <div className="panel stack" style={{ gap: '0.35rem' }}>
-      <div className="row" style={{ justifyContent: 'space-between' }}>
-        <strong>
-          {owned ? `${counts.done} of ${owned} discs you own are ripped` : 'No discs on hand yet'}
-        </strong>
-        {owned > 0 && <span className="muted">{percentDone}%</span>}
+    <section aria-label="Progress" className="flex flex-wrap items-center gap-x-6 gap-y-4 rounded-xl border bg-card p-5 shadow-xs">
+      <div className="flex min-w-0 flex-1 basis-72 flex-col gap-2.5">
+        <div className="flex items-baseline justify-between gap-4">
+          <strong className="font-semibold">{owned ? `${counts.done} of ${owned} discs you own are ripped` : 'No discs on hand yet'}</strong>
+          {owned > 0 && (
+            <span className={cn('text-3xl font-semibold tracking-tight tabular-nums', percentDone === 100 && 'text-success')}>
+              {percentDone}%
+            </span>
+          )}
+        </div>
+        <div
+          className="flex h-2.5 overflow-hidden rounded-full bg-primary/15"
+          role="progressbar"
+          aria-label="Discs ripped"
+          aria-valuemin={0}
+          aria-valuemax={100}
+          aria-valuenow={percentDone}
+        >
+          <div className="h-full bg-success transition-[width] duration-500" style={{ width: part(counts.done) }} />
+          <div className="h-full bg-amber-500 transition-[width] duration-500" style={{ width: part(counts.attention) }} />
+        </div>
+        <span className="text-sm text-muted-foreground">
+          {counts.to_rip} left to rip · {counts.attention} {counts.attention === 1 ? 'needs' : 'need'} attention · {counts.wanted} to buy
+        </span>
       </div>
-      <div className="bar" role="progressbar" aria-label="Discs ripped" aria-valuemin={0} aria-valuemax={100} aria-valuenow={percentDone}>
-        <div style={{ width: `${percentDone}%` }} />
-      </div>
-      <span className="muted">
-        {counts.to_rip} left to rip · {counts.attention} {counts.attention === 1 ? 'needs' : 'need'} attention · {counts.wanted} to buy
-      </span>
-    </div>
+    </section>
   )
 }
+
+const statusOptions = TRACKER_STATUSES.map((s) => (
+  <NativeSelectOption key={s} value={s}>
+    {STATUS_LABEL[s]}
+  </NativeSelectOption>
+))
+const formatOptions = TRACKER_FORMATS.map((f) => (
+  <NativeSelectOption key={f} value={f}>
+    {f ? FORMAT_LABEL[f] : 'Not set'}
+  </NativeSelectOption>
+))
 
 /** Type, title, year, season/edition, format, status and (for Needs attention) what's wrong. */
 function Fields({ value, onChange, focus }: { value: TrackerInput; onChange: (v: TrackerInput) => void; focus?: 'title' | 'issue' }) {
   const set = (patch: Partial<TrackerInput>) => onChange({ ...value, ...patch })
   return (
     <>
-      <label>
-        Type
-        <select value={value.kind} onChange={(e) => set({ kind: e.target.value as TrackerKind })}>
-          <option value="movie">Movie</option>
-          <option value="tv">TV</option>
-        </select>
-      </label>
-      <label style={{ flex: '2 1 220px' }}>
-        Title
-        <input value={value.title} onChange={(e) => set({ title: e.target.value })} required autoFocus={focus === 'title'} />
-      </label>
-      <label>
-        Year
-        <input value={value.year} onChange={(e) => set({ year: e.target.value })} size={6} inputMode="numeric" placeholder="optional" />
-      </label>
-      <label style={{ flex: '1 1 150px' }}>
-        Season or edition
-        <input value={value.edition} onChange={(e) => set({ edition: e.target.value })} placeholder={value.kind === 'tv' ? 'Season 1' : 'optional'} />
-      </label>
-      <label>
-        Format
-        <select value={value.format} onChange={(e) => set({ format: e.target.value as TrackerInput['format'] })}>
-          {TRACKER_FORMATS.map((f) => (
-            <option key={f} value={f}>
-              {f ? FORMAT_LABEL[f] : 'Not set'}
-            </option>
-          ))}
-        </select>
-      </label>
-      <label>
-        Status
-        <select value={value.status} onChange={(e) => set({ status: e.target.value as TrackerStatus })}>
-          {TRACKER_STATUSES.map((s) => (
-            <option key={s} value={s}>
-              {STATUS_LABEL[s]}
-            </option>
-          ))}
-        </select>
-      </label>
+      <Field label="Type">
+        <NativeSelect value={value.kind} onChange={(e) => set({ kind: e.target.value as TrackerKind })}>
+          <NativeSelectOption value="movie">Movie</NativeSelectOption>
+          <NativeSelectOption value="tv">TV</NativeSelectOption>
+        </NativeSelect>
+      </Field>
+      <Field label="Title" className="flex-[2_1_220px]">
+        <Input value={value.title} onChange={(e) => set({ title: e.target.value })} required autoFocus={focus === 'title'} />
+      </Field>
+      <Field label="Year" className="w-24">
+        <Input value={value.year} onChange={(e) => set({ year: e.target.value })} inputMode="numeric" placeholder="optional" />
+      </Field>
+      <Field label="Season or edition" className="flex-[1_1_150px]">
+        <Input value={value.edition} onChange={(e) => set({ edition: e.target.value })} placeholder={value.kind === 'tv' ? 'Season 1' : 'optional'} />
+      </Field>
+      <Field label="Format">
+        <NativeSelect value={value.format} onChange={(e) => set({ format: e.target.value as TrackerInput['format'] })}>
+          {formatOptions}
+        </NativeSelect>
+      </Field>
+      <Field label="Status">
+        <NativeSelect value={value.status} onChange={(e) => set({ status: e.target.value as TrackerStatus })}>
+          {statusOptions}
+        </NativeSelect>
+      </Field>
       {value.status === 'attention' && <IssueField value={value.issue} onChange={(issue) => set({ issue })} autoFocus={focus === 'issue'} />}
     </>
   )
@@ -233,41 +293,48 @@ function Fields({ value, onChange, focus }: { value: TrackerInput; onChange: (v:
 /** What needs attention, with common problems offered (the list is the page's datalist). */
 function IssueField({ value, onChange, autoFocus = false }: { value: string; onChange: (v: string) => void; autoFocus?: boolean }) {
   return (
-    <label style={{ flex: '2 1 240px' }}>
-      What needs attention
-      <input value={value} onChange={(e) => onChange(e.target.value)} list="tracker-issues" required autoFocus={autoFocus} placeholder="Bonus features not detected" />
-    </label>
+    <Field label="What needs attention" className="flex-[2_1_240px]">
+      <Input value={value} onChange={(e) => onChange(e.target.value)} list="tracker-issues" required autoFocus={autoFocus} placeholder="Bonus features not detected" />
+    </Field>
   )
 }
 
 type AddMode = 'one' | 'many' | 'scan'
-const ADD_MODES: [AddMode, string][] = [
-  ['one', 'One title'],
-  ['many', 'Several at once'],
-  ['scan', 'Scan barcodes'],
-]
+const ADD_MODES = [
+  [
+    'one',
+    <>
+      <Plus aria-hidden />
+      One title
+    </>,
+  ],
+  [
+    'many',
+    <>
+      <ListPlus aria-hidden />
+      Several at once
+    </>,
+  ],
+  [
+    'scan',
+    <>
+      <ScanBarcode aria-hidden />
+      Scan barcodes
+    </>,
+  ],
+] as const
 
 /** Adding to the list: one title, a pasted list, or scanning the barcodes on the cases. */
 function AddPanel() {
   const [mode, setMode] = useState<AddMode>('one')
   return (
-    <section className="panel stack" aria-labelledby="add-heading">
-      <div className="row" style={{ justifyContent: 'space-between' }}>
-        <h2 id="add-heading" style={{ margin: 0 }}>
-          Add to the list
-        </h2>
-        <div className="row" role="group" aria-label="How to add">
-          {ADD_MODES.map(([m, label]) => (
-            <button key={m} type="button" className={`small ${mode === m ? 'primary' : ''}`} aria-pressed={mode === m} onClick={() => setMode(m)}>
-              {label}
-            </button>
-          ))}
-        </div>
-      </div>
+    <Section aria-label="Add to the list" title="Add to the list" icon={Plus} actions={<Segmented label="How to add" size="sm" options={ADD_MODES} value={mode} onChange={setMode} />}>
       {mode === 'scan' ? <ScanPanel /> : <AddForm many={mode === 'many'} />}
-    </section>
+    </Section>
   )
 }
+
+const fieldRow = 'flex flex-wrap items-end gap-3'
 
 function AddForm({ many }: { many: boolean }) {
   const [form, setForm] = useState<TrackerInput>(BLANK)
@@ -299,72 +366,53 @@ function AddForm({ many }: { many: boolean }) {
   }
 
   return (
-    <form className="stack" onSubmit={submit} ref={formRef}>
+    <form className="flex flex-col gap-4" onSubmit={submit} ref={formRef}>
       {many ? (
         <>
-          <label>
-            Titles, one per line
-            <textarea
-              rows={6}
-              value={pasted}
-              onChange={(e) => setPasted(e.target.value)}
-              placeholder={'Heat (1995)\nThe Polar Express (2004)\nPaddington 2'}
-            />
-          </label>
-          <span className="muted">
-            "Title (Year)", just the title, or two columns (title, year) copied from a spreadsheet. Titles already on the list are skipped.
-          </span>
-          <div className="row" style={{ alignItems: 'flex-end' }}>
-            <label>
-              Type
-              <select value={form.kind} onChange={(e) => setForm({ ...form, kind: e.target.value as TrackerKind })}>
-                <option value="movie">Movie</option>
-                <option value="tv">TV</option>
-              </select>
-            </label>
-            <label>
-              Format
-              <select value={form.format} onChange={(e) => setForm({ ...form, format: e.target.value as TrackerInput['format'] })}>
-                {TRACKER_FORMATS.map((f) => (
-                  <option key={f} value={f}>
-                    {f ? FORMAT_LABEL[f] : 'Not set'}
-                  </option>
-                ))}
-              </select>
-            </label>
-            <label>
-              Status
-              <select value={form.status} onChange={(e) => setForm({ ...form, status: e.target.value as TrackerStatus })}>
-                {TRACKER_STATUSES.map((s) => (
-                  <option key={s} value={s}>
-                    {STATUS_LABEL[s]}
-                  </option>
-                ))}
-              </select>
-            </label>
+          <Field label="Titles, one per line" hint={'"Title (Year)", just the title, or two columns (title, year) copied from a spreadsheet. Titles already on the list are skipped.'}>
+            <Textarea rows={6} value={pasted} onChange={(e) => setPasted(e.target.value)} placeholder={'Heat (1995)\nThe Polar Express (2004)\nPaddington 2'} className="min-h-32 font-mono text-sm" />
+          </Field>
+          <div className={fieldRow}>
+            <Field label="Type">
+              <NativeSelect value={form.kind} onChange={(e) => setForm({ ...form, kind: e.target.value as TrackerKind })}>
+                <NativeSelectOption value="movie">Movie</NativeSelectOption>
+                <NativeSelectOption value="tv">TV</NativeSelectOption>
+              </NativeSelect>
+            </Field>
+            <Field label="Format">
+              <NativeSelect value={form.format} onChange={(e) => setForm({ ...form, format: e.target.value as TrackerInput['format'] })}>
+                {formatOptions}
+              </NativeSelect>
+            </Field>
+            <Field label="Status">
+              <NativeSelect value={form.status} onChange={(e) => setForm({ ...form, status: e.target.value as TrackerStatus })}>
+                {statusOptions}
+              </NativeSelect>
+            </Field>
             {form.status === 'attention' && <IssueField value={form.issue} onChange={(issue) => setForm({ ...form, issue })} />}
-            <button type="submit" className="primary" disabled={busy || !pastedTitles.length}>
+            <Button type="submit" disabled={busy || !pastedTitles.length}>
+              <ListPlus />
               Add {pastedTitles.length || ''} {pastedTitles.length === 1 ? 'title' : 'titles'}
-            </button>
+            </Button>
           </div>
         </>
       ) : (
         <>
-          <div className="row" style={{ alignItems: 'flex-end' }}>
+          <div className={fieldRow}>
             <Fields value={form} onChange={setForm} />
           </div>
-          <div className="row" style={{ alignItems: 'flex-end' }}>
-            <label style={{ flex: 1 }}>
-              Notes
-              <input value={form.notes} onChange={(e) => setForm({ ...form, notes: e.target.value })} placeholder="optional, e.g. steelbook, borrowed, disc 2 scratched" />
-            </label>
-            <button type="submit" className="primary" disabled={busy || !form.title.trim()}>
+          <div className={fieldRow}>
+            <Field label="Notes" className="flex-1 basis-60">
+              <Input value={form.notes} onChange={(e) => setForm({ ...form, notes: e.target.value })} placeholder="optional, e.g. steelbook, borrowed, disc 2 scratched" />
+            </Field>
+            <Button type="submit" disabled={busy || !form.title.trim()}>
+              <Plus />
               Add
-            </button>
+            </Button>
           </div>
         </>
       )}
-      {error && <div className="error" role="alert">{error}</div>}
+      {error && <ErrorText role="alert">{error}</ErrorText>}
       {result && <AddResult result={result} />}
     </form>
   )
@@ -373,18 +421,23 @@ function AddForm({ many }: { many: boolean }) {
 function AddResult({ result }: { result: { added: TrackerItem[]; skipped: { name: string; reason: string }[] } }) {
   const { added, skipped } = result
   return (
-    <div role="status">
-      {added.length > 0 && <div className="ok">{added.length === 1 ? `Added ${displayName(added[0])}.` : `Added ${added.length} titles.`}</div>}
-      {skipped.length === 1 && !added.length && <div className="banner warn" style={{ margin: '0.3rem 0 0' }}>{skipped[0].reason}.</div>}
+    <div role="status" className="flex flex-col gap-2">
+      {added.length > 0 && (
+        <div className="flex animate-in items-center gap-2 text-sm font-medium text-success fade-in slide-in-from-top-1">
+          <Check className="size-4 animate-pop" aria-hidden />
+          {added.length === 1 ? `Added ${displayName(added[0])}.` : `Added ${added.length} titles.`}
+        </div>
+      )}
+      {skipped.length === 1 && !added.length && <Notice tone="warn">{skipped[0].reason}.</Notice>}
       {skipped.length > 0 && (added.length > 0 || skipped.length > 1) && (
-        <div className="banner warn" style={{ margin: '0.3rem 0 0' }}>
+        <Notice tone="warn">
           {skipped.length === 1 ? 'Skipped 1 title' : `Skipped ${skipped.length} titles`} already on the list:
           <ul>
             {skipped.map((s, i) => (
               <li key={i}>{s.reason}</li>
             ))}
           </ul>
-        </div>
+        </Notice>
       )}
     </div>
   )
@@ -403,62 +456,73 @@ function TrackerRow({ item, library }: { item: TrackerItem; library: LibraryMatc
     <tr data-status={item.status}>
       <td>
         <strong>{item.title}</strong>
-        {item.year && <span className="muted"> ({item.year})</span>}
-        {item.kind === 'tv' && <span className="badge" style={{ marginLeft: '0.4rem' }}>TV</span>}
-        {item.edition && <div className="muted">{item.edition}</div>}
+        {item.year && <span className="text-muted-foreground"> ({item.year})</span>}
+        {item.kind === 'tv' && (
+          <Badge variant="secondary" className="ml-2 align-text-bottom">
+            TV
+          </Badge>
+        )}
+        {item.edition && <div className="text-xs text-muted-foreground">{item.edition}</div>}
       </td>
-      <td>{FORMAT_LABEL[item.format]}</td>
+      <td className="whitespace-nowrap">{FORMAT_LABEL[item.format]}</td>
       <td>
-        <select
-          aria-label={`Status of ${name}`}
-          value={item.status}
-          disabled={busy}
-          onChange={(e) => {
-            const next = e.target.value as TrackerStatus
-            if (next === 'attention') setEditing({ status: 'attention' })
-            else void act(() => updateTrackerItem({ data: { id: item.id, changes: { status: next } } }))
-          }}
-        >
-          {TRACKER_STATUSES.map((s) => (
-            <option key={s} value={s}>
-              {STATUS_LABEL[s]}
-            </option>
-          ))}
-        </select>
+        <div className="relative w-fit">
+          <Dot status={item.status} className="pointer-events-none absolute top-1/2 left-3 z-10 -translate-y-1/2" />
+          <NativeSelect
+            size="sm"
+            aria-label={`Status of ${name}`}
+            value={item.status}
+            disabled={busy}
+            className="w-40 pl-7"
+            onChange={(e) => {
+              const next = e.target.value as TrackerStatus
+              if (next === 'attention') setEditing({ status: 'attention' })
+              else void act(() => updateTrackerItem({ data: { id: item.id, changes: { status: next } } }))
+            }}
+          >
+            {statusOptions}
+          </NativeSelect>
+        </div>
       </td>
-      <td className="in-library">
+      <td className="text-center">
         <InLibrary item={item} match={library} />
       </td>
-      <td>
+      <td className="min-w-48">
         {item.status === 'attention' && <div className="issue">{item.issue}</div>}
-        {item.notes && <div className="muted notes">{item.notes}</div>}
+        {item.notes && <div className="mt-1 whitespace-pre-wrap text-muted-foreground">{item.notes}</div>}
       </td>
-      <td className="num muted" title={`Added ${item.createdAt.slice(0, 10)}`}>
+      <td className="whitespace-nowrap text-muted-foreground tabular-nums" title={`Added ${item.createdAt.slice(0, 10)}`}>
         {item.updatedAt.slice(0, 10)}
       </td>
       <td>
-        <div className="row" style={{ flexWrap: 'nowrap', justifyContent: 'flex-end' }}>
+        <div className="flex flex-nowrap justify-end gap-1">
           {confirming ? (
             <>
-              <button className="small danger" disabled={busy} onClick={() => act(() => deleteTrackerItem({ data: { id: item.id } }))} aria-label={`Yes, remove ${name}`}>
+              <Button size="sm" variant="destructive" disabled={busy} onClick={() => act(() => deleteTrackerItem({ data: { id: item.id } }))} aria-label={`Yes, remove ${name}`}>
                 Yes, remove
-              </button>
-              <button className="small" onClick={() => setConfirming(false)}>
+              </Button>
+              <Button size="sm" variant="outline" onClick={() => setConfirming(false)}>
                 Cancel
-              </button>
+              </Button>
             </>
           ) : (
             <>
-              <button className="small" onClick={() => setEditing({})} aria-label={`Edit ${name}`}>
+              <Button size="sm" variant="ghost" onClick={() => setEditing({})} aria-label={`Edit ${name}`}>
+                <Pencil />
                 Edit
-              </button>
-              <button className="small danger" onClick={() => setConfirming(true)} aria-label={`Remove ${name}`}>
+              </Button>
+              <Button size="sm" variant="ghost" className="text-destructive hover:bg-danger-soft hover:text-destructive" onClick={() => setConfirming(true)} aria-label={`Remove ${name}`}>
+                <Trash2 />
                 Remove
-              </button>
+              </Button>
             </>
           )}
         </div>
-        {error && <div className="error" role="alert">{error}</div>}
+        {error && (
+          <ErrorText role="alert" className="mt-1 justify-end">
+            {error}
+          </ErrorText>
+        )}
       </td>
     </tr>
   )
@@ -466,14 +530,28 @@ function TrackerRow({ item, library }: { item: TrackerItem; library: LibraryMatc
 
 /** A check mark (linking to the title in the Library page) when it's in the library, ? when that couldn't be checked. */
 function InLibrary({ item, match }: { item: TrackerItem; match: LibraryMatch | null }) {
-  if (!match) return <span className="muted" title="Checking the library…">…</span>
-  if (match.state === 'unknown') return <span className="muted" title="Couldn't check the library" aria-label="Couldn't check the library">?</span>
+  if (!match)
+    return (
+      <span className="text-muted-foreground" title="Checking the library…">
+        …
+      </span>
+    )
+  if (match.state === 'unknown')
+    return (
+      <span
+        className="inline-flex size-6 items-center justify-center rounded-full bg-muted text-xs font-semibold text-muted-foreground"
+        title="Couldn't check the library"
+        aria-label="Couldn't check the library"
+      >
+        ?
+      </span>
+    )
   if (match.state === 'out') return null
   return (
     <Link
       to="/library"
       search={{ tab: item.kind === 'tv' ? 'tv' : 'movies', q: item.title }}
-      className="check"
+      className="inline-flex size-6 items-center justify-center rounded-full bg-success-soft text-sm font-bold text-success ring-1 ring-success/30 transition-transform hover:scale-110"
       title={`In the library: ${match.folder}`}
       aria-label={`In library: ${match.folder}`}
     >
@@ -487,32 +565,33 @@ function EditRow({ item, preset, onClose }: { item: TrackerItem; preset: Partial
   const [form, setForm] = useState<TrackerInput>({ ...fields, ...preset })
   const { act, error, busy } = useAction()
   return (
-    <tr>
+    <tr className="bg-accent/40">
       <td colSpan={7}>
         <form
-          className="stack"
+          className="flex flex-col gap-3 py-1"
           aria-label={`Edit ${displayName(item)}`}
           onSubmit={async (e) => {
             e.preventDefault()
             if (await act(() => updateTrackerItem({ data: { id: item.id, changes: form } }))) onClose()
           }}
         >
-          <div className="row" style={{ alignItems: 'flex-end' }}>
+          <div className={fieldRow}>
             <Fields value={form} onChange={setForm} focus={preset.status === 'attention' ? 'issue' : 'title'} />
           </div>
-          <div className="row" style={{ alignItems: 'flex-end' }}>
-            <label style={{ flex: 1 }}>
-              Notes
-              <input value={form.notes} onChange={(e) => setForm({ ...form, notes: e.target.value })} />
-            </label>
-            <button type="submit" className="primary" disabled={busy || !form.title.trim()}>
+          <div className={fieldRow}>
+            <Field label="Notes" className="flex-1 basis-60">
+              <Input value={form.notes} onChange={(e) => setForm({ ...form, notes: e.target.value })} />
+            </Field>
+            <Button type="submit" disabled={busy || !form.title.trim()}>
+              <Check />
               Save
-            </button>
-            <button type="button" onClick={onClose}>
+            </Button>
+            <Button type="button" variant="outline" onClick={onClose}>
+              <X />
               Cancel
-            </button>
+            </Button>
           </div>
-          {error && <div className="error" role="alert">{error}</div>}
+          {error && <ErrorText role="alert">{error}</ErrorText>}
         </form>
       </td>
     </tr>
