@@ -153,6 +153,7 @@
     group: root
     mode: "0644"
   loop: [arm-disk-guard.service, arm-disk-guard.timer]
+  register: arm_disk_guard_units
 
 - name: Start the disk guard timer
   ansible.builtin.systemd_service:
@@ -160,6 +161,10 @@
     enabled: true
     state: started
     daemon_reload: true
+  # A dry run (--check) doesn't write the unit files above, so on a VM that doesn't have them
+  # yet systemd can't find the timer and the run stops here. The task above already shows the
+  # timer as "changed"; skip starting it in that case, so the dry run checks the rest.
+  when: not (ansible_check_mode and arm_disk_guard_units is changed)
 
 - name: Show the ARM web UI address
   ansible.builtin.debug:
