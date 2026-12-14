@@ -1,0 +1,8 @@
+# Installed by rip-review's host/setup.sh. See /usr/local/sbin/arm-disk-guard.
+[Unit]
+Description=Stop ARM's MakeMKV before it fills the disk
+After=docker.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/arm-disk-guard

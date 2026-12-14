@@ -1,0 +1,35 @@
+#!/bin/bash
+# {{ ansible_managed }}
+# Stops ARM from filling the VM's disk. Run every minute by arm-disk-guard.timer.
+#
+# ARM has no free-space check: with RIPMETHOD mkv it rips every title MakeMKV finds, and some
+# Blu-rays (Lionsgate, Disney) hold a dozen full-length decoy copies of the film, 30+ GB each.
+# - Below {{ arm_disk_warn_free_gb }} GB free: logs a warning (and posts to disk_alert_url, if set).
+# - Below {{ arm_disk_stop_free_gb }} GB free while MakeMKV is ripping: stops MakeMKV. ARM then fails
+#   the job and keeps what it ripped in {{ arm_home }}/media/raw, where rip-review shows it.
+# Its output goes to the journal: journalctl -u arm-disk-guard
+set -u
+dir={{ (arm_home ~ '/media') | quote }}
+warn=$(( {{ arm_disk_warn_free_gb | int }} * 1024 * 1024 * 1024 ))
+stop=$(( {{ arm_disk_stop_free_gb | int }} * 1024 * 1024 * 1024 ))
+alert_url={{ disk_alert_url | quote }}
+state=/run/arm-disk-guard.warned   # so a warning is posted once, not every minute
+
+free=$(df --output=avail -B1 -- "$dir" | tail -n 1 | tr -d ' ')
+gb=$(( free / 1024 / 1024 / 1024 ))
+
+alert() {
+  logger -t arm-disk-guard -p user.warning -- "$1"
+  echo "$1" >&2
+  [ -n "$alert_url" ] && curl -fsS -m 20 -H "Title: ripper-vm disk" -d "$1" -- "$alert_url" > /dev/null || true
+}
+
+if [ "$free" -lt "$stop" ] && docker exec arm-rippers pgrep -x makemkvcon > /dev/null 2>&1; then
+  alert "Only ${gb} GB free on $dir: stopped MakeMKV so the disk doesn't fill. ARM's job will fail; its files are in $dir/raw."
+  docker exec arm-rippers pkill -TERM -x makemkvcon
+elif [ "$free" -lt "$warn" ]; then
+  [ -e "$state" ] || alert "Only ${gb} GB free on $dir. Save or reject rips in rip-review, and delete leftovers in $dir/raw."
+  touch "$state"
+else
+  rm -f "$state"
+fi
