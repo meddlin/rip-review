@@ -1,12 +1,52 @@
 #!/bin/sh
 # Opens the disc in VLC, with its menus, whenever one is inserted, and stops playback when it is
-# taken out. Blu-ray: bluray://, DVD: dvd:// (VLC's "with menus" modes for both).
+# taken out. Blu-ray: bluray://, DVD: dvd:// (VLC's "with menus" modes for both). A Blu-ray whose
+# menu won't start (many are Java programs, and some fail) is opened again without menus.
 set -u
 dev="${DISC_DEVICE:-/dev/sr0}"
 sock=/tmp/vlc.sock
 seen=""   # the disc VLC was last given, as "label|uuid"; empty = no disc
+# Seconds a Blu-ray gets to start its menu. Starting Java takes a few; a menu that can't start
+# fails within that time.
+menu_wait="${MENU_WAIT:-30}"
 
 vlc_cmd() { printf '%s\n' "$@" | nc -U -q 1 "$sock" > /dev/null 2>&1; }
+
+# VLC's answer to is_playing: 1 while it has a stream (from the moment it starts opening it), 0
+# when it has none (it drops a stream that fails to open), nothing if VLC doesn't answer
+vlc_is_playing() {
+    printf 'is_playing\n' | nc -U -q 1 "$sock" 2>/dev/null | tr -d '\r' | grep -x '[01]' | tail -n 1
+}
+
+# Plays $1 (an MRL, with any :options) in place of what VLC is playing. Waits, up to 15 s, for the
+# stream it had to close before adding the new one: closing a Blu-ray's Java menu takes seconds,
+# and between closing the old stream and starting a new one VLC reports nothing playing, which
+# would look like the new stream failing.
+vlc_play() {
+    vlc_cmd stop || return 1
+    deadline=$(($(date +%s) + 15))
+    while [ "$(date +%s)" -lt "$deadline" ] && [ "$(vlc_is_playing)" = 1 ]; do
+        sleep 1
+    done
+    vlc_cmd clear "add $1"
+}
+
+# 0 if VLC drops the stream within $1 seconds: it answers that nothing plays 3 times running
+# (one answer can fall between two streams). Each answer takes about a second (nc -q 1).
+dropped_within() {
+    deadline=$(($(date +%s) + $1))
+    zeros=0
+    while [ "$(date +%s)" -lt "$deadline" ]; do
+        sleep 1
+        if [ "$(vlc_is_playing)" = 0 ]; then
+            zeros=$((zeros + 1))
+            [ "$zeros" -ge 3 ] && return 0
+        else
+            zeros=0
+        fi
+    done
+    return 1
+}
 
 log() { echo "[disc-watcher] $*"; }
 
@@ -33,11 +73,21 @@ while :; do
                 mrl="bluray://$dev"
                 log "Blu-ray inserted: ${label:-no label}"
                 printf '%s\n' "$bd" | grep -iE 'AACS|BD\+|BD-J|Java|detected|handled' | sed 's/^/  /'
+                if vlc_play "$mrl"; then
+                    seen="$current"
+                    if dropped_within "$menu_wait"; then
+                        log "the menu didn't start: opening the disc without menus (Playback -> Title lists its titles)"
+                        vlc_play "$mrl :no-bluray-menu"
+                        if dropped_within 10; then
+                            log "it doesn't open without menus either: if the log above says AACS and no key, the disc's key isn't in aacs/KEYDB.cfg"
+                        fi
+                    fi
+                fi
             else
                 mrl="dvd://$dev"
                 log "DVD inserted: ${label:-no label}"
+                vlc_play "$mrl" && seen="$current"
             fi
-            vlc_cmd stop clear "add $mrl" && seen="$current"
         fi
     fi
     sleep 3

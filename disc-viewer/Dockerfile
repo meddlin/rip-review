@@ -20,17 +20,20 @@ RUN sed -i 's/^Components: main$/Components: main contrib/' /etc/apt/sources.lis
 FROM jlesage/baseimage-gui:debian-12-v4.15
 COPY --from=libdvdcss /out/ /usr/local/lib/
 # vlc: the player (DVD menus through libdvdnav, Blu-ray through libbluray)
-# libbluray-bdj + default-jre-headless (Java 17): Blu-ray Java menus (most commercial Blu-rays)
+# libbluray-bdj + default-jre (Java 17): Blu-ray Java menus (most commercial Blu-rays). Not the
+#   headless Java: with a display, Java loads its X11 graphics library (libawt_xawt.so), which only
+#   the full one has, and without it no Java menu starts.
 # libaacs0, libbdplus0: Blu-ray decryption, with the keys file you supply (see docs/deploy.md)
 # libbluray-bin: bd_info, to tell a Blu-ray from a DVD and report whether it can be decrypted
 # util-linux (blkid): whether a disc is in the drive, and its label
 # netcat-openbsd: talks to VLC's control socket
+# libgl1-mesa-dri: OpenGL drawn on the CPU (Mesa's software renderer), for VLC's OpenGL output
 # add-pkg is the base image's apt-get: it works around the base image's trimmed users and groups,
 # which packages' install scripts expect. (Java's also needs the man page folder slim images drop.)
 RUN mkdir -p /usr/share/man/man1 \
  && add-pkg \
-      vlc vlc-plugin-access-extra libbluray-bdj default-jre-headless libaacs0 libbdplus0 libbluray-bin \
-      util-linux netcat-openbsd fonts-dejavu-core \
+      vlc vlc-plugin-access-extra libbluray-bdj default-jre libaacs0 libbdplus0 libbluray-bin \
+      util-linux netcat-openbsd fonts-dejavu-core libgl1-mesa-dri \
  && ldconfig
 ENV JAVA_HOME=/usr/lib/jvm/default-java
 COPY rootfs/ /
@@ -41,4 +44,7 @@ ENV WEB_AUDIO=1 \
     KEEP_APP_RUNNING=1 \
     DISPLAY_WIDTH=1280 \
     DISPLAY_HEIGHT=720 \
-    DISC_DEVICE=/dev/sr0
+    DISC_DEVICE=/dev/sr0 \
+    BLURAY_REGION=A \
+    VLC_VOUT=gl \
+    LIBGL_ALWAYS_SOFTWARE=1

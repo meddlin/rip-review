@@ -18,10 +18,16 @@ fi
 echo $! > /tmp/disc-watcher.pid
 
 # --extraintf oldrc: a control socket, which the watcher uses to open the disc
-# --vout xcb_x11: plain X11 output; the virtual display has no GPU
+# --vout gl: OpenGL output, drawn by Mesa on the CPU (the virtual display has no GPU). It draws a
+#   Blu-ray Java menu's graphics as their own layer. Plain X11 output (VLC_VOUT=xcb_x11) needs VLC
+#   to blend them into the video, which fails for Java menus (BGRA graphics): the menu runs, but
+#   its buttons don't show.
 # --no-spdif, --avcodec-hw none: decode the audio (no pass-through) and video (no GPU) in software
+# --bluray-region: the region the player claims to be. VLC's default is B (Europe); a disc for
+#   another region shows a "region mismatch" screen instead of its menu.
 # No deinterlacing: VLC's deinterlace filter stops DVD menu buttons answering clicks and arrow keys.
 exec vlc \
     --no-qt-privacy-ask --no-metadata-network-access --no-qt-video-autoresize \
-    --vout xcb_x11 --no-spdif --avcodec-hw none \
+    --vout "${VLC_VOUT:-gl}" --no-spdif --avcodec-hw none \
+    --bluray-region "${BLURAY_REGION:-A}" \
     --extraintf oldrc --rc-unix /tmp/vlc.sock --rc-fake-tty

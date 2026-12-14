@@ -185,6 +185,11 @@ jobs:
             vlc --list 2>/dev/null | grep -qw oldrc
             ls /usr/share/java/libbluray-j2se-*.jar
             "$JAVA_HOME/bin/java" -version
+            # the X11 graphics library of Java, which BD-J menus need on a display (headless Java lacks it)
+            ls "$JAVA_HOME"/lib/libawt_xawt.so
+            # OpenGL drawn on the CPU, for the OpenGL video output (vout gl) on a display with no GPU
+            vlc --list 2>/dev/null | grep -qw gl
+            ls /usr/lib/*/dri/swrast_dri.so
             ldconfig -p | grep -q libaacs.so.0
             for c in bd_info blkid nc; do command -v "$c"; done
           '

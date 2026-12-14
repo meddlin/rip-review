@@ -108,7 +108,11 @@ Then `sudo docker compose up -d`. rip-review then shows a **Disc** link. The vie
 
 **DVDs** work as they are (the image includes libdvdcss).
 
-**Blu-rays** need a keys file. VLC (libaacs) can't decrypt a Blu-ray without the disc's key, and keeps the keys in a `KEYDB.cfg` file; community-maintained key databases publish one. Put it at `DISC_VIEWER_CONFIG_DIR/aacs/KEYDB.cfg` (default `/home/arm/disc-viewer/aacs/KEYDB.cfg`), readable by the arm user. It's read each time a disc is opened, so a newer file needs no restart. Whether you may use one depends on where you live, as with libdvdcss and MakeMKV. When a Blu-ray goes in, the viewer's log says what libbluray found (`sudo docker compose logs disc-viewer`): whether the disc uses AACS and the key was found, and whether it has a Java (BD-J) menu.
+**Blu-rays** need a keys file. VLC (libaacs) can't decrypt a Blu-ray without the disc's key, and keeps the keys in a `KEYDB.cfg` file; community-maintained key databases publish one. Put it at `DISC_VIEWER_CONFIG_DIR/aacs/KEYDB.cfg` (default `/home/arm/disc-viewer/aacs/KEYDB.cfg`), readable by the arm user. It's read each time a disc is opened, so a newer file needs no restart. Whether you may use one depends on where you live, as with libdvdcss and MakeMKV. When a Blu-ray goes in, the viewer's log says what libbluray found (`sudo docker compose logs disc-viewer`): whether the disc uses AACS and the key was found, and whether it has a Java (BD-J) menu. If the menu doesn't start, the log says so, and that the disc was opened without menus.
+
+**Blu-ray region:** the viewer plays as a region A player (the Americas and East Asia). For discs from elsewhere, set `BLURAY_REGION` in `.env` to `B` (Europe, Africa, Oceania) or `C` (the rest of Asia), then `sudo docker compose up -d disc-viewer`. A disc for another region shows a "region mismatch" screen instead of its menu.
+
+VLC draws the picture with OpenGL, rendered on the CPU (the VM has no GPU); expect VLC to use most of one CPU core while a disc plays. With plain X11 output (`VLC_VOUT=xcb_x11` in the service's `environment`) it uses less, but Blu-ray Java menus run without showing their buttons.
 
 **4K UHD** isn't supported in practice: see the [user guide](usage.md#the-discs-own-menu-disc-viewer).
 

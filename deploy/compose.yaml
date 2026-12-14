@@ -61,6 +61,7 @@ services:
       GROUP_ID: "1001"
       SUP_GROUP_IDS: ${CDROM_GID:-24}   # the host's cdrom group, which may open the drive
       TZ: ${TZ:-Etc/UTC}
+      BLURAY_REGION: ${BLURAY_REGION:-A}   # A: the Americas and East Asia, B: Europe, Africa, Oceania, C: rest of Asia
     devices:
       - ${DISC_DEVICE:-/dev/sr0}:/dev/sr0
     volumes:
