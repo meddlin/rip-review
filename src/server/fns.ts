@@ -21,7 +21,7 @@ import { probe } from './probe'
 import { previewInfo } from './preview'
 import { exactMatch, ps2List, sameSize, type RedumpList } from './redump'
 import { libraryMovieId, videoSource } from './sources'
-import { deleteWorkItem, listAlbumRips, listVideoRips, listWorkItems, readAlbum, settleMs, videoFiles } from './staging'
+import { deleteWorkItem, listAlbumRips, listVideoRips, listWorkItems, readAlbum, settleMs, stagingDisk, videoFiles } from './staging'
 import { addTask, listTasks, lockedPaths } from './tasks'
 import * as tracker from './tracker'
 import { searchTmdb, tmdbSeason } from './tmdb'
@@ -63,7 +63,7 @@ async function duplicateHints(title: string, year: string, label: string, videoT
 
 export const getQueue = createServerFn({ method: 'GET' }).middleware([authed]).handler(async () => {
   const locked = lockedPaths()
-  const [albums, videos, games, arm, work] = await Promise.all([listAlbumRips(), listVideoRips(), listGameRips(), armJobs(), listWorkItems()])
+  const [albums, videos, games, arm, work, disk] = await Promise.all([listAlbumRips(), listVideoRips(), listGameRips(), armJobs(), listWorkItems(), stagingDisk()])
   const gameFolders = new Set(games.map((g) => g.folder))
   const armActive = await Promise.all(
     arm.jobs.map(async (j) => ({ ...j, duplicates: j.discType === 'music' ? [] : await duplicateHints(j.title, j.year, j.label, j.videoType) })),
@@ -80,6 +80,7 @@ export const getQueue = createServerFn({ method: 'GET' }).middleware([authed]).h
     arm: { jobs: armActive, error: arm.error },
     armBusy: work.length > 0,
     work: work.map(({ path: _, ...w }) => w),
+    disk,
     settleMs: settleMs(),
     tasks: listTasks(),
     rejectedCount,

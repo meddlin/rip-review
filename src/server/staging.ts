@@ -145,6 +145,17 @@ export async function readAlbum(dir: string) {
   }
 }
 
+/** Free and total bytes on the filesystem that holds ARM's staging (raw/ and completed/ share it). */
+export async function stagingDisk(): Promise<{ free: number; total: number } | null> {
+  try {
+    const s = await fs.statfs(config.completed)
+    // bavail, not bfree: ARM and rip-review run as UID 1001, which can't use ext4's root reserve
+    return { free: s.bavail * s.bsize, total: s.blocks * s.bsize }
+  } catch {
+    return null
+  }
+}
+
 /** True while ARM is ripping or transcoding a video disc. */
 export async function armBusyOnDisk() {
   for (const d of config.busyDirs) if ((await walkFiles(d)).length) return true

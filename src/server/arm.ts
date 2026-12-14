@@ -10,6 +10,7 @@ export type ArmJob = {
   videoType: string // movie / series / unknown
   status: string
   stage: string
+  devpath: string // the drive, e.g. /dev/sr1
   path: string // ARM's final folder for the rip, e.g. /home/arm/media/completed/movies/Heat (1995)
   posterUrl: string
 }
@@ -33,6 +34,7 @@ export async function armJobs(): Promise<{ jobs: ArmJob[]; error: string | null 
       videoType: clean(j.video_type),
       status: clean(j.status),
       stage: clean(j.stage),
+      devpath: clean(j.devpath),
       path: clean(j.path),
       posterUrl: clean(j.poster_url),
     }))

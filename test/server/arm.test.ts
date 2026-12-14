@@ -19,14 +19,14 @@ describe('armJobs', () => {
       results: {
         '0': {
           job_id: 7, title: 'heat', title_manual: 'Heat', year: '1995', year_manual: 'None', label: 'HEAT_DISC_1',
-          disctype: 'bluray', video_type: 'movie', status: 'active', stage: 'transcoding', path: '/home/arm/media/completed/movies/Heat (1995)', poster_url: 'None',
+          disctype: 'bluray', video_type: 'movie', status: 'active', stage: 'transcoding', devpath: '/dev/sr1', path: '/home/arm/media/completed/movies/Heat (1995)', poster_url: 'None',
         },
       },
     }))
     expect(await armJobs()).toEqual({
       jobs: [{
         jobId: '7', title: 'Heat', year: '1995', label: 'HEAT_DISC_1', discType: 'bluray', videoType: 'movie',
-        status: 'active', stage: 'transcoding', path: '/home/arm/media/completed/movies/Heat (1995)', posterUrl: '',
+        status: 'active', stage: 'transcoding', devpath: '/dev/sr1', path: '/home/arm/media/completed/movies/Heat (1995)', posterUrl: '',
       }],
       error: null,
     })

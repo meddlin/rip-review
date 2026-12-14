@@ -367,6 +367,8 @@ function VideoReview() {
   const dupes = target.data?.duplicates ?? []
   const history = target.data?.history ?? []
   // A movie that looks like one already on the NAS needs an explicit choice before saving
+  const longest = Math.max(0, ...rows.map((r) => r.length ?? 0))
+  const shortMain = type === 'movie' && longest > 0 && longest < 40 * 60 ? longest : 0
   const dupeUnresolved = type === 'movie' && dupes.length > 0 && !versionLabel.trim() && !keepSeparate
   const canSave = !!plan && !plan.errors.length && !preview.data?.conflicts.length && !preview.data?.problems.length && !busy && !dupeUnresolved
 
@@ -420,6 +422,12 @@ function VideoReview() {
       />
 
       <div className="flex flex-col gap-5">
+        {shortMain > 0 && (
+          <Notice tone="warn" title="The main feature is under 40 minutes">
+            The longest title in this rip is {Math.round(shortMain / 60)} min, so the film itself may be missing. Check ARM's working folders on the Queue page for the rest of
+            this disc, and the job's log in ARM, before saving.
+          </Notice>
+        )}
         {(dupes.length > 0 || history.length > 0) && (
           <Notice tone="warn" title="This may already be on the NAS.">
             <ul>
