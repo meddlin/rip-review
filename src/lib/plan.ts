@@ -105,7 +105,23 @@ function finish(moves: PlannedMove[], reject: string[], errors: string[], folder
     else if (audio.some((n) => !Number.isInteger(n) || n < 0)) errors.push(`Audio track numbers in ${m.rel} must be whole numbers, 0 or more.`)
     else m.audio = [...new Set(audio)].sort((a, b) => a - b)
   }
-  const dests = moves.map((m) => m.dest.toLowerCase())
-  if (new Set(dests).size !== dests.length) errors.push('Two titles would be saved to the same file name.')
+  const clashes = clashingDests(moves)
+  const clashing = moves.filter((m) => clashes.has(destKey(m.dest)))
+  if (clashing.length) errors.push(`${clashing.length} titles would be saved to the same file name. They're marked below.`)
   return { moves, reject, errors, folder }
+}
+
+/** Destinations are compared case-insensitively: the NAS share may not tell "X.mkv" from "x.mkv". */
+export const destKey = (dest: string) => dest.toLowerCase()
+
+/** The destinations (as destKey) that more than one move would be saved to. */
+export function clashingDests(moves: PlannedMove[]): Set<string> {
+  const seen = new Set<string>()
+  const clashes = new Set<string>()
+  for (const m of moves) {
+    const key = destKey(m.dest)
+    if (seen.has(key)) clashes.add(key)
+    seen.add(key)
+  }
+  return clashes
 }

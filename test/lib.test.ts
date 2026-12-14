@@ -18,7 +18,7 @@ import {
   settleStatus,
   trackFit,
 } from '../src/lib/media'
-import { planVideoSave, type VideoSaveInput } from '../src/lib/plan'
+import { clashingDests, planVideoSave, type VideoSaveInput } from '../src/lib/plan'
 
 describe('guessRoles', () => {
   it('flags play-all and extras on a TV disc', () => {
@@ -159,7 +159,24 @@ describe('planVideoSave', () => {
         { rel: 'b/x.mkv', role: 'extra' },
       ],
     })
-    expect(p.errors).toContain('Two titles would be saved to the same file name.')
+    expect(p.errors).toContain("2 titles would be saved to the same file name. They're marked below.")
+    expect([...clashingDests(p.moves)]).toEqual(['heat (1995) [tmdbid-949]/extras/x.mkv'])
+  })
+  it('counts every title that shares a name, across groups', () => {
+    const p = planVideoSave({
+      ...movie,
+      files: [
+        { rel: 'Heat (1995).mkv', role: 'main' },
+        { rel: 'a.mkv', role: 'extra', name: 'Making Of' },
+        { rel: 'b.mkv', role: 'extra', name: 'Making Of' },
+        { rel: 'c.mkv', role: 'extra', name: 'Making Of' },
+        { rel: 'd.mkv', role: 'extra', name: 'Trailer' },
+        { rel: 'e.mkv', role: 'extra', name: 'Trailer' },
+        { rel: 'f.mkv', role: 'extra', name: 'Interview' },
+      ],
+    })
+    expect(p.errors).toContain("5 titles would be saved to the same file name. They're marked below.")
+    expect([...clashingDests(p.moves)].sort()).toEqual(['heat (1995) [tmdbid-949]/extras/making of.mkv', 'heat (1995) [tmdbid-949]/extras/trailer.mkv'])
   })
 })
 
@@ -357,7 +374,7 @@ describe('planVideoSave: validation', () => {
     const p = planVideoSave(movie({
       files: [{ rel: 'Heat (1995).mkv', role: 'main' }, { rel: 'a/X.mkv', role: 'extra' }, { rel: 'b/x.mkv', role: 'extra' }],
     }))
-    expect(p.errors).toContain('Two titles would be saved to the same file name.')
+    expect(p.errors).toContain("2 titles would be saved to the same file name. They're marked below.")
   })
   it('checks season and first episode numbers', () => {
     expect(planVideoSave(tv({ season: -1 })).errors).toContain('Season must be 0 or more.')
