@@ -51,3 +51,6 @@ arm_skip_transcode: true
 # ARM's movie title lookup: tmdb (uses tmdb_api_key above) or omdb (needs omdb_api_key).
 arm_metadata_provider: tmdb
 omdb_api_key: ""
+# Optional: where to post a disk-space warning, e.g. an ntfy topic (https://ntfy.sh/your-topic).
+# Empty = the warning only goes to the VM's journal (journalctl -u arm-disk-guard).
+disk_alert_url: ""

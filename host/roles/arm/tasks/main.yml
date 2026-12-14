@@ -135,6 +135,32 @@
       # ARM's default also writes a playlist; it would be left behind in staging
       ACTIONS: musicbrainz,read,encode,tag,move,clean,getalbumart,embedalbumart
 
+# ARM never checks free space. A Blu-ray padded with decoy copies of the film once filled the
+# VM's disk: this timer warns early, and stops MakeMKV before the disk is full.
+- name: Install the disk guard script
+  ansible.builtin.template:
+    src: arm-disk-guard.sh.j2
+    dest: /usr/local/sbin/arm-disk-guard
+    owner: root
+    group: root
+    mode: "0750"   # disk_alert_url may hold a token
+
+- name: Install the disk guard service and timer
+  ansible.builtin.copy:
+    src: "{{ item }}"
+    dest: /etc/systemd/system/{{ item }}
+    owner: root
+    group: root
+    mode: "0644"
+  loop: [arm-disk-guard.service, arm-disk-guard.timer]
+
+- name: Start the disk guard timer
+  ansible.builtin.systemd_service:
+    name: arm-disk-guard.timer
+    enabled: true
+    state: started
+    daemon_reload: true
+
 - name: Show the ARM web UI address
   ansible.builtin.debug:
     msg: >-

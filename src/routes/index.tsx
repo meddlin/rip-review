@@ -18,6 +18,8 @@ export const Route = createFileRoute('/')({
   component: Queue,
 })
 
+const LOW_DISK_BYTES = 150e9 // room for about three Blu-ray rips
+
 const KIND_LABEL = { movies: 'Movie', tv: 'TV', unidentified: 'Unidentified' } as const
 const KIND_ICON: Record<keyof typeof KIND_LABEL | 'music', LucideIcon> = { movies: Film, tv: Tv, unidentified: CircleHelp, music: Music }
 
@@ -49,6 +51,14 @@ function Queue() {
   const sizes = useMemo(() => Object.fromEntries([...arriving, ...work].map((x) => [x.key, x.activity.size])), [q])
   const rates = useGrowthRates(sizes, receivedAt)
 
+  // A Blu-ray padded with decoy copies of the film can fill the disk; warn before ARM gets stuck
+  const lowDisk = q.disk && (q.disk.free < LOW_DISK_BYTES || q.disk.free < q.disk.total * 0.15)
+  // Settled files in raw/ while ARM is idle are a failed or abandoned rip: nothing will move them
+  const abandoned = q.arm.jobs.length === 0 ? q.work.filter((w) => w.settled) : []
+  const abandonedSize = abandoned.reduce((n, w) => n + w.size, 0)
+  // Two jobs on one drive: the drive was seen as a new disc mid-rip (e.g. a USB reset)
+  const sharedDrives = [...new Set(q.arm.jobs.map((j) => j.devpath).filter((d, i, all) => d && all.indexOf(d) !== i))]
+
   return (
     <>
       <PageHeader
@@ -66,8 +76,26 @@ function Queue() {
         }
       />
 
+      {lowDisk && q.disk && (
+        <Notice tone={q.disk.free < LOW_DISK_BYTES / 3 ? 'bad' : 'warn'} title={`Only ${formatSize(q.disk.free)} free of ${formatSize(q.disk.total)} on the VM`} className="mb-4">
+          A Blu-ray needs 30-50 GB, and some discs hold many full-length copies of the film. Save or reject rips waiting for review
+          {abandoned.length > 0 && ", and delete what's left in ARM's working folders"} before the next disc.
+        </Notice>
+      )}
+      {abandoned.length > 0 && (
+        <Notice tone={abandonedSize > 20e9 ? 'bad' : 'warn'} title={`${formatSize(abandonedSize)} left in ARM's working folders`} className="mb-4">
+          ARM isn't ripping, so {abandoned.map((w) => `${w.area}/${w.name}`).join(', ')} {abandoned.length === 1 ? 'is' : 'are'} from a rip that failed or was abandoned. ARM
+          won't move or delete {abandoned.length === 1 ? 'it' : 'them'}: check the job's log in ARM, then delete {abandoned.length === 1 ? 'it' : 'them'} below.
+        </Notice>
+      )}
       <SectionHeading icon={Disc3}>Ripping now</SectionHeading>
       {q.arm.error && <Notice tone="warn">{q.arm.error}</Notice>}
+      {sharedDrives.length > 0 && (
+        <Notice tone="bad" title="ARM is running two jobs on one drive">
+          ARM started another job on {sharedDrives.join(', ')} while one was already ripping. Abandon the newer job in ARM: two jobs read the same disc and both
+          write to the VM's disk.
+        </Notice>
+      )}
       {!q.arm.error && q.arm.jobs.length === 0 && (
         <div className="flex items-center gap-3 rounded-xl border border-dashed bg-card/50 px-4 py-3 text-sm text-muted-foreground">
           <Disc3 className="size-5 shrink-0 opacity-60" />
