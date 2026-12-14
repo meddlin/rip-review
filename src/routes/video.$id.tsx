@@ -32,7 +32,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '~
 import { errorText, useAsync, useDebounced } from '~/lib/hooks'
 import { EXTRA_FOLDERS, formatClock, formatLength, formatSize, type ExtraFolder, type VideoRole } from '~/lib/media'
 import { isConfident, type DiscMatch } from '~/lib/discdb'
-import type { PlanFile } from '~/lib/plan'
+import { clashingDests, destKey, type PlanFile } from '~/lib/plan'
 import { cn } from '~/lib/utils'
 import { VideoPlayer, darkButton } from '~/components/VideoPlayer'
 import { checkVideoTarget, discdbLookup, getVideoRip, previewVideoSave, rejectRip, saveVideo, tmdbEpisodes, tmdbSearch } from '~/server/fns'
@@ -364,6 +364,9 @@ function VideoReview() {
   }
 
   const plan = preview.data?.plan
+  // Rows to mark in "Will be saved as": titles that share a file name, and files already on the NAS
+  const clashes = useMemo(() => clashingDests(plan?.moves ?? []), [plan])
+  const onNasDests = useMemo(() => new Set((preview.data?.conflicts ?? []).map(destKey)), [preview.data])
   const dupes = target.data?.duplicates ?? []
   const history = target.data?.history ?? []
   // A movie that looks like one already on the NAS needs an explicit choice before saving
@@ -878,21 +881,36 @@ function VideoReview() {
               ))}
               {preview.data!.conflicts.length > 0 && <Notice tone="bad">Already on the NAS (nothing will be overwritten): {preview.data!.conflicts.join(', ')}</Notice>}
               {plan.moves.length > 0 && (
-                <div className="overflow-x-auto rounded-lg border bg-muted/50 p-3 font-mono text-[0.8rem] leading-relaxed">
-                  {plan.moves.map((m) => (
-                    <div key={m.rel} className="flex flex-wrap items-baseline gap-x-2">
-                      <span className="text-muted-foreground">{m.rel}</span>
-                      <ArrowRight className="size-3.5 shrink-0 self-center text-primary" aria-label="to" />
-                      <span className="font-medium break-all">
-                        {type === 'movie' ? 'movies' : 'tv'}/{m.dest}
-                      </span>
-                      {m.audio && (
-                        <span className="text-xs text-accent-foreground">
-                          (audio {m.audio.length === 1 ? 'track' : 'tracks'} {m.audio.map((a) => a + 1).join(', ')} only)
+                <div className="space-y-0.5 overflow-x-auto rounded-lg border bg-muted/50 p-3 font-mono text-[0.8rem] leading-relaxed">
+                  {plan.moves.map((m) => {
+                    const clash = clashes.has(destKey(m.dest))
+                    const onNas = onNasDests.has(destKey(m.dest))
+                    const problem = clash ? 'same name as another title' : onNas ? 'already on the NAS' : null
+                    return (
+                      <div
+                        key={m.rel}
+                        data-problem={problem ?? undefined}
+                        className={cn('-mx-1.5 flex flex-wrap items-baseline gap-x-2 rounded px-1.5', problem && 'bg-destructive/15')}
+                      >
+                        <span className={cn(problem ? 'font-medium text-foreground' : 'text-muted-foreground')}>{m.rel}</span>
+                        <ArrowRight className={cn('size-3.5 shrink-0 self-center', problem ? 'text-destructive' : 'text-primary')} aria-label="to" />
+                        <span className={cn('font-medium break-all', problem && 'text-destructive')}>
+                          {type === 'movie' ? 'movies' : 'tv'}/{m.dest}
                         </span>
-                      )}
-                    </div>
-                  ))}
+                        {m.audio && (
+                          <span className="text-xs text-accent-foreground">
+                            (audio {m.audio.length === 1 ? 'track' : 'tracks'} {m.audio.map((a) => a + 1).join(', ')} only)
+                          </span>
+                        )}
+                        {problem && (
+                          <span className="inline-flex items-center gap-1 self-center font-sans text-xs font-medium text-destructive">
+                            <CircleAlert className="size-3.5" aria-hidden />
+                            {problem}
+                          </span>
+                        )}
+                      </div>
+                    )
+                  })}
                 </div>
               )}
               {plan.reject.length > 0 && (
