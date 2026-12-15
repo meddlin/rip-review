@@ -85,7 +85,7 @@ sudoedit .env    # at least APP_PASSWORD and TMDB_API_KEY; check the NAS paths
 sudo docker compose up -d
 ```
 
-Open `http://<host>:8090` and sign in with `APP_PASSWORD`. Logs: `sudo docker compose logs -f rip-review`.
+Open `http://<host>:8090` and sign in with `APP_PASSWORD`. Logs: `sudo docker compose logs -f rip-review`. Docker keeps at most 60 MB of each container's output (3 files of 20 MB, `x-logging` in `compose.yaml`; ARM's compose file has the same limit), so a container stuck printing an error can't fill the disk.
 
 `.env` holds the password and API key: keep it out of git (mode 600 is enough on the host).
 
@@ -97,7 +97,7 @@ Once, open `http://<host>:5800`, go to **Options → File naming**, and turn off
 
 ### Disc viewer (optional)
 
-VLC in the browser, showing the disc in the drive with its menus, to see which menu item plays which ripped title ([how to use it](usage.md#the-discs-own-menu-disc-viewer)). It reads the same drive as ARM. `setup.sh` turns it on when the drive is on the VM (`disc_viewer_enabled` in `settings.yml`).
+VLC in the browser, showing the disc in the drive with its menus, to see which menu item plays which ripped title ([how to use it](usage.md#the-discs-own-menu-disc-viewer)). It reads the same drive as ARM, so while ARM rips (a job in ARM's `ripping` or `info` state) it leaves the drive alone: it closes a disc it had opened, and opens it again when ARM is done. It finds ARM at `ARM_URL`, the same setting rip-review uses; if ARM doesn't answer, it opens discs without checking. A drive in Manual mode, as the [user guide](usage.md#the-discs-own-menu-disc-viewer) has you set it, doesn't count: ARM's job then waits without reading the disc. `setup.sh` turns it on when the drive is on the VM (`disc_viewer_enabled` in `settings.yml`).
 
 By hand: add `disc-viewer` to `COMPOSE_PROFILES` in `.env` (`COMPOSE_PROFILES=picard,disc-viewer` with Picard), uncomment `DISC_VIEWER_PUBLIC_PORT=5810`, and check two settings:
 
@@ -108,7 +108,7 @@ Then `sudo docker compose up -d`. rip-review then shows a **Disc** link. The vie
 
 **DVDs** work as they are (the image includes libdvdcss).
 
-**Blu-rays** need a keys file. VLC (libaacs) can't decrypt a Blu-ray without the disc's key, and keeps the keys in a `KEYDB.cfg` file; community-maintained key databases publish one. Put it at `DISC_VIEWER_CONFIG_DIR/aacs/KEYDB.cfg` (default `/home/arm/disc-viewer/aacs/KEYDB.cfg`), readable by the arm user. It's read each time a disc is opened, so a newer file needs no restart. Whether you may use one depends on where you live, as with libdvdcss and MakeMKV. When a Blu-ray goes in, the viewer's log says what libbluray found (`sudo docker compose logs disc-viewer`): whether the disc uses AACS and the key was found, and whether it has a Java (BD-J) menu. If the menu doesn't start, the log says so, and that the disc was opened without menus.
+**Blu-rays** need a keys file. VLC (libaacs) can't decrypt a Blu-ray without the disc's key, and keeps the keys in a `KEYDB.cfg` file; community-maintained key databases publish one. Put it at `DISC_VIEWER_CONFIG_DIR/aacs/KEYDB.cfg` (default `/home/arm/disc-viewer/aacs/KEYDB.cfg`), readable by the arm user. It's read each time a disc is opened, so a newer file needs no restart. Whether you may use one depends on where you live, as with libdvdcss and MakeMKV. When a Blu-ray goes in, the viewer's log says what libbluray found (`sudo docker compose logs disc-viewer`): whether the disc uses AACS and the key was found, and whether it has a Java (BD-J) menu. If the menu doesn't start, the log says so, and that the disc was opened without menus. Without the key, libaacs prints `Unable decrypt unit (AACS)!` for every block VLC reads; the log shows it once, with a count.
 
 **Blu-ray region:** the viewer plays as a region A player (the Americas and East Asia). For discs from elsewhere, set `BLURAY_REGION` in `.env` to `B` (Europe, Africa, Oceania) or `C` (the rest of Asia), then `sudo docker compose up -d disc-viewer`. A disc for another region shows a "region mismatch" screen instead of its menu.
 

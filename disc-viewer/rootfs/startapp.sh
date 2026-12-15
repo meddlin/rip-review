@@ -26,8 +26,16 @@ echo $! > /tmp/disc-watcher.pid
 # --bluray-region: the region the player claims to be. VLC's default is B (Europe); a disc for
 #   another region shows a "region mismatch" screen instead of its menu.
 # No deinterlacing: VLC's deinterlace filter stops DVD menu buttons answering clicks and arrow keys.
+# Its output reaches the container log through squash-repeats, which writes a line repeated back
+# to back once, with a count: a Blu-ray VLC can't decrypt makes it print the same error for every
+# block. (A fifo, not a pipe, so that VLC is still this script's process, which the base image
+# watches.) The reader ends when VLC closes the fifo.
+fifo=/tmp/vlc-output
+rm -f "$fifo" && mkfifo "$fifo"
+/usr/local/bin/squash-repeats < "$fifo" &
 exec vlc \
     --no-qt-privacy-ask --no-metadata-network-access --no-qt-video-autoresize \
     --vout "${VLC_VOUT:-gl}" --no-spdif --avcodec-hw none \
     --bluray-region "${BLURAY_REGION:-A}" \
-    --extraintf oldrc --rc-unix /tmp/vlc.sock --rc-fake-tty
+    --extraintf oldrc --rc-unix /tmp/vlc.sock --rc-fake-tty \
+    > "$fifo" 2>&1

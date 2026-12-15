@@ -2,6 +2,7 @@
 # Opens the disc in VLC, with its menus, whenever one is inserted, and stops playback when it is
 # taken out. Blu-ray: bluray://, DVD: dvd:// (VLC's "with menus" modes for both). A Blu-ray whose
 # menu won't start (many are Java programs, and some fail) is opened again without menus.
+# While ARM reads a disc it leaves the drive alone, and closes a disc it had opened.
 set -u
 dev="${DISC_DEVICE:-/dev/sr0}"
 sock=/tmp/vlc.sock
@@ -50,11 +51,52 @@ dropped_within() {
 
 log() { echo "[disc-watcher] $*"; }
 
+# ARM's web address (ARM_URL); its job list needs no login and lists the jobs not finished yet.
+arm_url="${ARM_URL:-}"
+arm_paused=0       # 1 while ARM reads a disc
+arm_reachable=""   # 1 / 0 once ARM has answered / failed to; logged when it changes
+
+# 0 while one of ARM's jobs reads a disc: status "ripping" (MakeMKV or abcde) or "info" (MakeMKV
+# reading the title list). VLC reading the same drive slows the rip, and fills this log when it
+# can't decrypt the disc. Not "waiting": a drive in Manual mode waits there, up to 30 minutes, for
+# titles to be chosen, which is when the user guide has you open the viewer. Nor "active" or the
+# transcoding states, which don't read the drive. 1 with no ARM_URL or when ARM doesn't answer:
+# the viewer then works as if ARM weren't there.
+arm_busy() {
+    [ -n "$arm_url" ] || return 1
+    if ! jobs=$(curl -fsS --max-time 4 "${arm_url%/}/json?mode=joblist" 2>/dev/null); then
+        [ "$arm_reachable" = 0 ] || log "ARM doesn't answer at $arm_url: opening discs without checking whether ARM is ripping"
+        arm_reachable=0
+        return 1
+    fi
+    [ "$arm_reachable" = 1 ] || [ -z "$arm_reachable" ] || log "ARM answers again at $arm_url"
+    arm_reachable=1
+    printf '%s' "$jobs" | jq -e '[(.results // {})[] | .status] | any(. == "ripping" or . == "info")' > /dev/null 2>&1
+}
+
 if [ ! -e "$dev" ]; then
     log "$dev does not exist: pass the drive to this container (DISC_DEVICE in .env)"
 fi
 
 while :; do
+    # Checked before the drive is probed at all (blkid reads it too)
+    if arm_busy; then
+        if [ "$arm_paused" = 0 ]; then
+            arm_paused=1
+            log "ARM is ripping: leaving the drive alone until it's done"
+            if [ -n "$seen" ] && [ -S "$sock" ]; then
+                log "closing the disc in VLC"
+                vlc_cmd stop clear
+            fi
+            seen=""   # so the disc, if it's still in when ARM is done, is opened again
+        fi
+        sleep 10
+        continue
+    fi
+    if [ "$arm_paused" = 1 ]; then
+        arm_paused=0
+        log "ARM is done"
+    fi
     if [ -e "$dev" ] && info=$(blkid -p -o export "$dev" 2>/dev/null); then
         label=$(printf '%s\n' "$info" | sed -n 's/^LABEL=//p')
         uuid=$(printf '%s\n' "$info" | sed -n 's/^UUID=//p')
