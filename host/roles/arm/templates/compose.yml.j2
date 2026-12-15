@@ -6,6 +6,13 @@ services:
     image: {{ arm_image }}
     container_name: arm-rippers
     restart: always
+    # Docker never trims a container's output file by default: keep at most 3 files of 20 MB.
+    # ARM's own logs are in {{ arm_home }}/logs.
+    logging:
+      driver: json-file
+      options:
+        max-size: 20m
+        max-file: "3"
     # Required by ARM for udev disc detection. It also gives ARM every device file the VM has
     # when the container starts, so every optical drive, under whatever /dev/srN it has then.
     # After a drive is plugged in again, rip-drive-replug restarts ARM so it gets the new one.

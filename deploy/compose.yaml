@@ -7,11 +7,21 @@
 # ARM's database and the app's history all stay valid whichever side reads them.
 name: rip-review
 
+# Docker keeps everything a container prints in one file, which it never trims by default: a
+# container stuck printing the same error can fill the disk. Each container here keeps at most
+# 3 files of 20 MB; `docker compose logs` reads them all.
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: 20m
+    max-file: "3"
+
 services:
   rip-review:
     image: ghcr.io/meddlin/rip-review:${RIP_REVIEW_VERSION:-latest}
     container_name: rip-review
     restart: unless-stopped
+    logging: *logging
     user: "1001:1001"   # the host's arm user: files it writes belong to arm
     ports:
       - "${RIP_REVIEW_PORT:-8090}:3000"
@@ -38,6 +48,7 @@ services:
     image: jlesage/musicbrainz-picard:latest
     container_name: picard
     restart: unless-stopped
+    logging: *logging
     ports:
       - "${PICARD_PUBLIC_PORT:-5800}:5800"
     environment:
@@ -54,14 +65,19 @@ services:
     image: ghcr.io/meddlin/rip-review-disc-viewer:${RIP_REVIEW_VERSION:-latest}
     container_name: disc-viewer
     restart: unless-stopped
+    logging: *logging
     ports:
       - "${DISC_VIEWER_PUBLIC_PORT:-5810}:5800"
+    extra_hosts:
+      - "host.docker.internal:host-gateway"   # reach ARM's web API on the host
     environment:
       USER_ID: "1001"
       GROUP_ID: "1001"
       SUP_GROUP_IDS: ${CDROM_GID:-24}   # the host's cdrom group, which may open the drive
       TZ: ${TZ:-Etc/UTC}
       BLURAY_REGION: ${BLURAY_REGION:-A}   # A: the Americas and East Asia, B: Europe, Africa, Oceania, C: rest of Asia
+      # ARM's job list: the viewer leaves the drive alone while ARM rips
+      ARM_URL: ${ARM_URL:-http://host.docker.internal:8080}
     devices:
       - ${DISC_DEVICE:-/dev/sr0}:/dev/sr0
     volumes:

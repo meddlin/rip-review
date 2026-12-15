@@ -27,13 +27,14 @@ COPY --from=libdvdcss /out/ /usr/local/lib/
 # libbluray-bin: bd_info, to tell a Blu-ray from a DVD and report whether it can be decrypted
 # util-linux (blkid): whether a disc is in the drive, and its label
 # netcat-openbsd: talks to VLC's control socket
+# curl, jq: read ARM's job list, to leave the drive alone while ARM rips
 # libgl1-mesa-dri: OpenGL drawn on the CPU (Mesa's software renderer), for VLC's OpenGL output
 # add-pkg is the base image's apt-get: it works around the base image's trimmed users and groups,
 # which packages' install scripts expect. (Java's also needs the man page folder slim images drop.)
 RUN mkdir -p /usr/share/man/man1 \
  && add-pkg \
       vlc vlc-plugin-access-extra libbluray-bdj default-jre libaacs0 libbdplus0 libbluray-bin \
-      util-linux netcat-openbsd fonts-dejavu-core libgl1-mesa-dri \
+      util-linux netcat-openbsd curl jq fonts-dejavu-core libgl1-mesa-dri \
  && ldconfig
 ENV JAVA_HOME=/usr/lib/jvm/default-java
 COPY rootfs/ /

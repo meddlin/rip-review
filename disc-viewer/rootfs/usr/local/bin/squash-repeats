@@ -1,0 +1,20 @@
+#!/bin/sh
+# Copies its input to its output, except a line that repeats the line before it: those are counted,
+# and the count is written when a different line comes. libaacs prints the same error for every
+# block of a Blu-ray it can't decrypt, gigabytes an hour, and VLC passes it on. A line that keeps
+# repeating still shows that it does: its count so far is written every million repeats.
+exec awk '
+NR > 1 && $0 == last {
+    n++
+    if (n % 1000000 == 0) { print "  (last line repeated " n " times so far)"; fflush() }
+    next
+}
+{
+    if (n) print "  (last line repeated " n (n == 1 ? " time)" : " times)")
+    print
+    fflush()
+    last = $0
+    n = 0
+}
+END { if (n) print "  (last line repeated " n (n == 1 ? " time)" : " times)") }
+'
