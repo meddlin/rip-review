@@ -12,6 +12,7 @@ Web app for reviewing rips from [ARM](https://github.com/automatic-ripping-machi
 - **Deploy:** [`docs/deploy.md`](docs/deploy.md): `setup.sh`, what the host needs, `deploy/compose.yaml`, settings, updates, Komodo.
 - **Use:** [`docs/usage.md`](docs/usage.md): reviewing movies, TV and music, the library, the terminal command, troubleshooting.
 - [What was tested](docs/testing.md).
+- **GitLab:** [`docs/gitlab.md`](docs/gitlab.md): the GitLab repo, its CI (opengrep and build on every MR), and the push mirror to GitHub.
 
 ## Update the VM
 
