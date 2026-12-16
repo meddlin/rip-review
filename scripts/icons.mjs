@@ -12,6 +12,7 @@ const browser = await chromium.launch()
 try {
   for (const [name, size] of Object.entries(SIZES)) {
     const page = await browser.newPage({ viewport: { width: size, height: size } })
+    // nosemgrep: javascript.lang.security.html-in-template-string -- our own icon.svg, rendered locally
     await page.setContent(`<style>html,body{margin:0}svg{display:block;width:${size}px;height:${size}px}</style>${svg}`)
     await page.screenshot({ path: path.join(PUBLIC, name), omitBackground: false })
     await page.close()
