@@ -534,7 +534,7 @@ function VideoReview() {
                     Search
                   </Button>
                 </form>
-                <div className="-mx-1 flex max-h-[520px] flex-col gap-2 overflow-auto px-1 py-1">
+                <div className="-mx-1 flex max-h-[34rem] flex-col gap-2 overflow-auto px-1 py-1">
                   {results?.length === 0 && <p className="py-4 text-center text-sm text-muted-foreground">No results.</p>}
                   {results === null && <p className="py-4 text-center text-sm text-muted-foreground">Search to find the movie or show and fill in its title, year and TMDb id.</p>}
                   {results?.map((r) => {
@@ -556,9 +556,9 @@ function VideoReview() {
                         }}
                       >
                         {r.poster ? (
-                          <img className="h-[72px] w-12 shrink-0 rounded-md bg-muted object-cover" src={r.poster} alt="" loading="lazy" />
+                          <img className="h-18 w-12 shrink-0 rounded-md bg-muted object-cover" src={r.poster} alt="" loading="lazy" />
                         ) : (
-                          <div className="flex h-[72px] w-12 shrink-0 items-center justify-center rounded-md bg-muted text-muted-foreground">
+                          <div className="flex h-18 w-12 shrink-0 items-center justify-center rounded-md bg-muted text-muted-foreground">
                             <Film className="size-5" />
                           </div>
                         )}
@@ -671,12 +671,12 @@ function VideoReview() {
                               className="cursor-zoom-in overflow-hidden rounded-md leading-none ring-primary ring-offset-2 ring-offset-card transition-all hover:ring-2 focus-visible:ring-2 focus-visible:outline-none"
                               onClick={() => setZoom({ rel: r.rel, frame: i })}
                             >
-                              <img className="h-[54px] w-24 bg-black object-cover" loading="lazy" alt={`${r.rel}, frame ${i + 1}`} src={thumbUrl(rip.id, r, p)} />
+                              <img className="aspect-video w-24 bg-black object-cover xl:w-32" loading="lazy" alt={`${r.rel}, frame ${i + 1}`} src={thumbUrl(rip.id, r, p)} />
                             </button>
                           ))}
                           <button
                             type="button"
-                            className="flex h-[54px] w-10 shrink-0 items-center justify-center rounded-md bg-muted text-foreground transition-colors hover:bg-primary hover:text-primary-foreground focus-visible:bg-primary focus-visible:text-primary-foreground focus-visible:outline-none"
+                            className="flex w-10 shrink-0 items-center justify-center rounded-md bg-muted text-foreground transition-colors hover:bg-primary hover:text-primary-foreground focus-visible:bg-primary focus-visible:text-primary-foreground focus-visible:outline-none"
                             title="Watch this title"
                             aria-label={`Watch ${r.rel}`}
                             onClick={() => setWatch({ rel: r.rel, start: 0 })}
@@ -777,7 +777,7 @@ function VideoReview() {
                             aria-label={`Name for ${r.rel}`}
                             onChange={(e) => setRow(r.rel, { name: e.target.value })}
                             placeholder={r.role === 'episode' ? episodeNames[epNo] || 'Episode name' : (r.rel.split('/').pop() ?? '').replace(/\.[^.]+$/, '')}
-                            className="h-8 min-w-44"
+                            className="h-8 min-w-44 xl:min-w-72"
                           />
                         )}
                       </TableCell>
