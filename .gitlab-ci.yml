@@ -6,9 +6,8 @@
 # GitHub Actions (.github/workflows/build.yml) still runs the full test suite and publishes the
 # images when the push mirror (docs/gitlab.md) pushes main to GitHub.
 #
-# The runner is a macOS arm64 machine with the shell executor (tags: macos, arm64): jobs run
-# directly on it, so `image:` has no effect and the tools come from the machine or are downloaded
-# into the runner's cache folder.
+# Jobs run in containers on the GitLab server's Docker runner (gitlab-server-docker, linux amd64,
+# tags: linux, docker).
 
 workflow:
   # Merge request pipelines for MRs, branch pipelines for main and tags, and no duplicate branch
@@ -23,50 +22,45 @@ workflow:
     on_new_commit: interruptible
 
 default:
-  tags: [macos, arm64]
+  # The Node major the GitHub Actions checks use. The full (non-slim) image has git and curl.
+  image: node:24-trixie
+  tags: [linux, docker]
   interruptible: true
 
 stages: [scan, build]
 
-variables:
-  # Bump together: the version, and the sha256 GitHub shows for its opengrep_osx_arm64 asset.
-  # v1.14.1 is the one installed on the runner (~/.opengrep/cli/v1.14.1); downloads from GitHub
-  # releases are very slow from the runner, so install a new version there first (docs/gitlab.md).
-  OPENGREP_VERSION: "v1.14.1"
-  OPENGREP_SHA256: "1272dd1322d686d09fb97f1a3b743e17d7d1babcfc0d421f20c76d7dbdef4695"
-  # github.com/opengrep/opengrep-rules, pinned to a commit
-  OPENGREP_RULES_SHA: "f1d2b562b414783763fd02a6ed2736eaed622efa"
-  NODE_MAJOR: "24"
-
 opengrep:
   stage: scan
+  timeout: 15m
   variables:
-    # opengrep reads its rule files with the locale's encoding; the runner's has none set
-    LANG: en_US.UTF-8
-    LC_ALL: en_US.UTF-8
+    # Bump together: the version, and the sha256 GitHub shows for its opengrep_manylinux_x86 asset
+    OPENGREP_VERSION: "1.25.0"
+    OPENGREP_SHA256: "9ac4aebb47ba3f7b0d8fc641ac8749cb6c2f253f616131a67d9631e00d4bea33"
+    # github.com/opengrep/opengrep-rules, pinned to a commit
+    OPENGREP_RULES_SHA: "f1d2b562b414783763fd02a6ed2736eaed622efa"
+    # opengrep reads its rule files with the locale's encoding; the image has none set
+    LANG: C.UTF-8
+    LC_ALL: C.UTF-8
     PYTHONUTF8: "1"
   script:
     - |
       set -euo pipefail
-      # The copy the opengrep install script put on the runner, if it is this version; otherwise
-      # one downloaded into the runner's cache folder. Either way it must match OPENGREP_SHA256.
-      bin="$HOME/.opengrep/cli/$OPENGREP_VERSION/opengrep"
-      if ! echo "$OPENGREP_SHA256  $bin" | shasum -a 256 -c --status 2>/dev/null; then
-        bin="$HOME/gitlab-runner/cache/opengrep/$OPENGREP_VERSION/opengrep"
+      # Outside the checkout, so the scan never sees the binary
+      bin="$(mktemp -d)/opengrep"
+      asset=opengrep_manylinux_x86
+      # GitHub release downloads crawl from this network, so prefer the copy in this project's
+      # package registry (docs/gitlab.md says how to put it there). The checksum decides either way.
+      if ! curl -fsSL -o "$bin" -H "JOB-TOKEN: $CI_JOB_TOKEN" \
+          "$CI_API_V4_URL/projects/$CI_PROJECT_ID/packages/generic/opengrep/$OPENGREP_VERSION/$asset"; then
+        echo "opengrep $OPENGREP_VERSION isn't in the package registry; downloading it from GitHub (slow)."
+        curl -fsSL -o "$bin" \
+          "https://github.com/opengrep/opengrep/releases/download/v$OPENGREP_VERSION/$asset"
       fi
-      if ! echo "$OPENGREP_SHA256  $bin" | shasum -a 256 -c --status 2>/dev/null; then
-        echo "Downloading opengrep $OPENGREP_VERSION (slow from this runner)"
-        mkdir -p "$(dirname "$bin")"
-        curl -fSL --no-progress-meter --max-time 3000 -o "$bin.tmp" \
-          "https://github.com/opengrep/opengrep/releases/download/$OPENGREP_VERSION/opengrep_osx_arm64"
-        echo "$OPENGREP_SHA256  $bin.tmp" | shasum -a 256 -c
-        chmod +x "$bin.tmp"
-        mv "$bin.tmp" "$bin"
-      fi
+      echo "$OPENGREP_SHA256  $bin" | sha256sum -c
+      chmod +x "$bin"
       "$bin" --version
 
       # Relative paths, so rule ids read opengrep-rules.<lang>.<...>.<rule>
-      rm -rf opengrep-rules
       git init -q opengrep-rules
       git -C opengrep-rules fetch -q --depth 1 https://github.com/opengrep/opengrep-rules.git "$OPENGREP_RULES_SHA"
       git -C opengrep-rules checkout -q FETCH_HEAD
@@ -93,18 +87,16 @@ opengrep:
 
 build:
   stage: build
+  # Doesn't wait for the scan, so an opengrep failure still shows whether it builds
   needs: []
-  before_script:
-    # Use Node $NODE_MAJOR, from nvm if the runner's PATH has a different one or none
-    - |
-      if [ "$(node -p 'process.versions.node.split(".")[0]' 2>/dev/null)" != "$NODE_MAJOR" ]; then
-        export NVM_DIR="$HOME/.nvm"
-        . "$NVM_DIR/nvm.sh"
-        nvm use "$NODE_MAJOR" >/dev/null || nvm install "$NODE_MAJOR"
-      fi
-    - node --version
+  timeout: 20m
+  cache:
+    key:
+      files: [package-lock.json]
+    paths: [.npm/]
   script:
-    - npm ci
+    - node --version
+    - npm ci --cache .npm --prefer-offline
     # The build generates src/routeTree.gen.ts, which the type check needs.
     - npm run build
     - npm run typecheck

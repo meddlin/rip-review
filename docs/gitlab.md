@@ -18,20 +18,29 @@ GitHub Actions then runs the full test suite and publishes the images to GHCR, a
 The project only lets an MR merge after its pipeline passes. Auto DevOps is off, so a branch without
 `.gitlab-ci.yml` runs no pipeline.
 
-The job uses Opengrep v1.14.1, the version installed on the runner Mac (`~/.opengrep/cli/v1.14.1`).
-Its sha256 matches the one GitHub publishes for that release. If that copy is missing, the job downloads
-the binary into the runner's cache folder. Downloads from GitHub releases are very slow from that Mac
-(about 20 KB/s, so hours for v2.x's 175 MB binary). To update, install the new version on the runner first:
+The job uses Opengrep 1.25.0, the static Linux binary `opengrep_manylinux_x86`, checked against the sha256
+GitHub publishes for it. Downloads from GitHub releases crawl on this network, so the job first looks
+for the binary in this project's package registry (**Deploy → Package registry**, generic package
+`opengrep`). It falls back to GitHub only if the binary isn't there. To put a version in the registry,
+download the asset once, check it, and upload it:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/opengrep/opengrep/main/install.sh | bash -s -- -v v2.1.0
+curl -fL -o opengrep_manylinux_x86 https://github.com/opengrep/opengrep/releases/download/v1.25.0/opengrep_manylinux_x86
 ```
 
-Then change `OPENGREP_VERSION` and `OPENGREP_SHA256` in `.gitlab-ci.yml` together. The sha256 is the one
-GitHub shows for the `opengrep_osx_arm64` asset:
+```bash
+echo "9ac4aebb47ba3f7b0d8fc641ac8749cb6c2f253f616131a67d9631e00d4bea33  opengrep_manylinux_x86" | shasum -a 256 -c
+```
 
 ```bash
-gh api repos/opengrep/opengrep/releases/tags/v2.1.0 --jq '.assets[] | select(.name=="opengrep_osx_arm64") | .digest'
+glab api -X PUT "projects/meddlin%2Frip-review/packages/generic/opengrep/1.25.0/opengrep_manylinux_x86" --input opengrep_manylinux_x86
+```
+
+To update Opengrep, upload the new version the same way, then change `OPENGREP_VERSION` and
+`OPENGREP_SHA256` in `.gitlab-ci.yml` together. The sha256 is the one GitHub shows for the asset:
+
+```bash
+gh api repos/opengrep/opengrep/releases/tags/v1.25.0 --jq '.assets[] | select(.name=="opengrep_manylinux_x86") | .digest'
 ```
 
 To update the rules, set `OPENGREP_RULES_SHA` to a newer commit of opengrep-rules:
@@ -49,15 +58,13 @@ the user) and the HTML template string in `scripts/icons.mjs`.
 
 ### The runner
 
-The jobs run on the instance runner `Darriens-MacBook-Pro-macos`. It is macOS on arm64 with the
-**shell** executor and the tags `macos, arm64`, and it doesn't take untagged jobs. Jobs run directly on
-that Mac, not in a container: `image:` does nothing. Node comes from the Mac's nvm (`~/.nvm`). The
-runner's environment has no locale, so the opengrep job sets `LANG`/`LC_ALL` to UTF-8. Without it, opengrep
-crashes reading rule files. The runner takes one job at a time
-(`concurrent = 1` in `~/.gitlab-runner/config.toml`).
+The jobs run on the instance runner `gitlab-server-docker` (#2) on the GitLab server: Linux amd64 with
+the **Docker** executor and the tags `linux, docker`. Each job runs in a `node:24-trixie` container. The
+build job caches npm's download cache (`.npm/`), keyed on `package-lock.json`. The image sets no locale,
+so the opengrep job sets `LANG`/`LC_ALL` to `C.UTF-8`. Without it, opengrep crashes reading rule files.
 
 Image builds, the integration and browser tests, and the shellcheck/ansible-lint checks stay on GitHub
-Actions. They need Linux, Docker and apt, which this runner doesn't have.
+Actions for now.
 
 ## Push mirror from GitLab to GitHub
 
