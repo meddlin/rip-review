@@ -18,30 +18,12 @@ GitHub Actions then runs the full test suite and publishes the images to GHCR, a
 The project only lets an MR merge after its pipeline passes. Auto DevOps is off, so a branch without
 `.gitlab-ci.yml` runs no pipeline.
 
-The job uses Opengrep 1.25.0, the static Linux binary `opengrep_manylinux_x86`, checked against the sha256
-GitHub publishes for it. Downloads from GitHub releases crawl on this network, so the job first looks
-for the binary in this project's package registry (**Deploy → Package registry**, generic package
-`opengrep`). It falls back to GitHub only if the binary isn't there. To put a version in the registry,
-download the asset once, check it, and upload it:
-
-```bash
-curl -fL -o opengrep_manylinux_x86 https://github.com/opengrep/opengrep/releases/download/v1.25.0/opengrep_manylinux_x86
-```
-
-```bash
-echo "9ac4aebb47ba3f7b0d8fc641ac8749cb6c2f253f616131a67d9631e00d4bea33  opengrep_manylinux_x86" | shasum -a 256 -c
-```
-
-```bash
-glab api -X PUT "projects/meddlin%2Frip-review/packages/generic/opengrep/1.25.0/opengrep_manylinux_x86" --input opengrep_manylinux_x86
-```
-
-To update Opengrep, upload the new version the same way, then change `OPENGREP_VERSION` and
-`OPENGREP_SHA256` in `.gitlab-ci.yml` together. The sha256 is the one GitHub shows for the asset:
-
-```bash
-gh api repos/opengrep/opengrep/releases/tags/v1.25.0 --jq '.assets[] | select(.name=="opengrep_manylinux_x86") | .digest'
-```
+The job uses Opengrep 2.1.0 (the static Linux binary `opengrep_linux_x86`). Downloads from GitHub
+releases crawl on this network, so it comes from the instance's shared mirror, the generic package
+registry of [meddlin/ci-tools](https://gitlab.tail08e983.ts.net/meddlin/ci-tools). The mirror needs no
+token. The job checks the binary against the sha256 GitHub publishes for it. To change versions, pick
+one from the ci-tools README and set `OPENGREP_VERSION`, `OPENGREP_ASSET` and `OPENGREP_SHA256` in
+`.gitlab-ci.yml` together. To mirror a version that isn't listed, follow "Adding a version" in that README.
 
 To update the rules, set `OPENGREP_RULES_SHA` to a newer commit of opengrep-rules:
 
