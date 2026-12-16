@@ -40,6 +40,26 @@ export function runStreaming(cmd: string, args: string[], onLine: (line: string)
   })
 }
 
+/** Run a program (no shell) and collect its raw stdout. Never throws. */
+export function runBuffer(cmd: string, args: string[], timeoutMs = 120_000): Promise<{ code: number; stdout: Buffer; stderr: string }> {
+  return new Promise((resolve) => {
+    const child = spawn(cmd, args, { stdio: ['ignore', 'pipe', 'pipe'] })
+    const out: Buffer[] = []
+    let stderr = ''
+    const timer = setTimeout(() => child.kill('SIGKILL'), timeoutMs)
+    child.stdout.on('data', (d: Buffer) => out.push(d))
+    child.stderr.on('data', (d: Buffer) => (stderr += d.toString()))
+    child.on('error', (e) => {
+      clearTimeout(timer)
+      resolve({ code: 127, stdout: Buffer.alloc(0), stderr: stderr + e.message })
+    })
+    child.on('close', (code) => {
+      clearTimeout(timer)
+      resolve({ code: code ?? 1, stdout: Buffer.concat(out), stderr })
+    })
+  })
+}
+
 export const toId = (rel: string) => Buffer.from(rel, 'utf8').toString('base64url')
 
 /** Decode an id back to a path and make sure it stays inside root (no ../ escapes). */
