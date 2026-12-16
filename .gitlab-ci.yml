@@ -1,0 +1,95 @@
+# GitLab CI (gitlab.tail08e983.ts.net/meddlin/rip-review). Runs on every merge request and every
+# push to main:
+#   opengrep - static analysis with Opengrep and the opengrep-rules JavaScript, TypeScript,
+#              Dockerfile and Bash rules; fails on any finding
+#   build    - npm ci, npm run build, npm run typecheck
+# GitHub Actions (.github/workflows/build.yml) still runs the full test suite and publishes the
+# images when the push mirror (docs/gitlab.md) pushes main to GitHub.
+#
+# The runner is a macOS arm64 machine with the shell executor (tags: macos, arm64): jobs run
+# directly on it, so `image:` has no effect and the tools come from the machine or are downloaded
+# into the runner's cache folder.
+
+workflow:
+  # Merge request pipelines for MRs, branch pipelines for main and tags, and no duplicate branch
+  # pipeline for a branch that has an open MR.
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+    - if: $CI_COMMIT_BRANCH && $CI_OPEN_MERGE_REQUESTS
+      when: never
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
+    - if: $CI_COMMIT_TAG
+  auto_cancel:
+    on_new_commit: interruptible
+
+default:
+  tags: [macos, arm64]
+  interruptible: true
+
+stages: [scan, build]
+
+variables:
+  # Bump together: the version, and the sha256 GitHub shows for the opengrep_osx_arm64 asset
+  OPENGREP_VERSION: "v2.1.0"
+  OPENGREP_SHA256: "0beb60121c3f1702c0aee34c0a7ca02599902f16676f54e4a95f317838f19bdd"
+  # github.com/opengrep/opengrep-rules, pinned to a commit
+  OPENGREP_RULES_SHA: "f1d2b562b414783763fd02a6ed2736eaed622efa"
+  NODE_MAJOR: "24"
+
+opengrep:
+  stage: scan
+  script:
+    - |
+      set -euo pipefail
+      bin_dir="$HOME/gitlab-runner/cache/opengrep/$OPENGREP_VERSION"
+      bin="$bin_dir/opengrep"
+      if ! echo "$OPENGREP_SHA256  $bin" | shasum -a 256 -c --status 2>/dev/null; then
+        mkdir -p "$bin_dir"
+        curl -fsSL -o "$bin.tmp" \
+          "https://github.com/opengrep/opengrep/releases/download/$OPENGREP_VERSION/opengrep_osx_arm64"
+        echo "$OPENGREP_SHA256  $bin.tmp" | shasum -a 256 -c
+        chmod +x "$bin.tmp"
+        mv "$bin.tmp" "$bin"
+      fi
+      "$bin" --version
+
+      rules="$CI_PROJECT_DIR/.opengrep-rules"
+      rm -rf "$rules"
+      git init -q "$rules"
+      git -C "$rules" fetch -q --depth 1 https://github.com/opengrep/opengrep-rules.git "$OPENGREP_RULES_SHA"
+      git -C "$rules" checkout -q FETCH_HEAD
+
+      # --error: exit 1 on any finding. The GitLab SAST report is kept as an artifact.
+      "$bin" scan --error \
+        --exclude .opengrep-rules \
+        --config "$rules/javascript" \
+        --config "$rules/typescript" \
+        --config "$rules/dockerfile" \
+        --config "$rules/bash" \
+        --gitlab-sast-output gl-sast-report.json \
+        --sarif-output opengrep.sarif \
+        .
+  artifacts:
+    when: always
+    expire_in: 30 days
+    paths: [gl-sast-report.json, opengrep.sarif]
+    reports:
+      sast: gl-sast-report.json
+
+build:
+  stage: build
+  needs: []
+  before_script:
+    # Use Node $NODE_MAJOR, from nvm if the runner's PATH has a different one or none
+    - |
+      if [ "$(node -p 'process.versions.node.split(".")[0]' 2>/dev/null)" != "$NODE_MAJOR" ]; then
+        export NVM_DIR="$HOME/.nvm"
+        . "$NVM_DIR/nvm.sh"
+        nvm use "$NODE_MAJOR" >/dev/null || nvm install "$NODE_MAJOR"
+      fi
+    - node --version
+  script:
+    - npm ci
+    # The build generates src/routeTree.gen.ts, which the type check needs.
+    - npm run build
+    - npm run typecheck
