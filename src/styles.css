@@ -118,9 +118,23 @@
   * {
     @apply border-border outline-ring/50;
   }
+  /*
+   * Sizes are in rem, so this scales the whole UI (text, buttons, inputs, spacing) together. Phones keep 15px;
+   * on a desktop-width window everything grows a step, and again on a large monitor.
+   */
   html {
     font-size: 15px;
     -webkit-tap-highlight-color: transparent;
+  }
+  @media (min-width: 1024px) {
+    html {
+      font-size: 16px;
+    }
+  }
+  @media (min-width: 1536px) {
+    html {
+      font-size: 17px;
+    }
   }
   body {
     @apply bg-background text-foreground antialiased;
