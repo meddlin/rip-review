@@ -495,6 +495,217 @@
         }
        }
       ]
+     },
+     {
+      "index": 3,
+      "name": "Book One: Water Disc Three",
+      "format": "Blu-Ray",
+      "titles": [
+       {
+        "index": 0,
+        "duration": "0:23:50",
+        "size": 5737850880,
+        "itemType": "Episode",
+        "item": {
+         "title": "The Northern Air Temple - With Commentary and Regular Audio Tracks",
+         "type": "Episode",
+         "season": "1",
+         "episode": "17"
+        }
+       },
+       {
+        "index": 1,
+        "duration": "0:24:01",
+        "size": 5782001664,
+        "itemType": "Episode",
+        "item": {
+         "title": "The Waterbending Master - With Commentary and Regular Audio Tracks",
+         "type": "Episode",
+         "season": "1",
+         "episode": "18"
+        }
+       },
+       {
+        "index": 2,
+        "duration": "0:23:52",
+        "size": 5744566272,
+        "itemType": "Episode",
+        "item": {
+         "title": "The Siege of the North Part 1 - With Commentary and Regular Audio Tracks",
+         "type": "Episode",
+         "season": "1",
+         "episode": "19"
+        }
+       },
+       {
+        "index": 3,
+        "duration": "0:24:02",
+        "size": 5782751232,
+        "itemType": "Episode",
+        "item": {
+         "title": "The Siege of the North Part 2 - With Commentary and Regular Audio Tracks",
+         "type": "Episode",
+         "season": "1",
+         "episode": "20"
+        }
+       },
+       {
+        "index": 4,
+        "duration": "1:35:47",
+        "size": 23049074688,
+        "itemType": "Episode",
+        "item": {
+         "title": "Play All",
+         "type": "Episode",
+         "season": "1",
+         "episode": "17-20"
+        }
+       },
+       {
+        "index": 5,
+        "duration": "0:23:51",
+        "size": 5739755520,
+        "itemType": "Episode",
+        "item": {
+         "title": "The Northern Air Temple",
+         "type": "Episode",
+         "season": "1",
+         "episode": "17"
+        }
+       },
+       {
+        "index": 6,
+        "duration": "0:24:02",
+        "size": 5783906304,
+        "itemType": "Episode",
+        "item": {
+         "title": "The Waterbending Master",
+         "type": "Episode",
+         "season": "1",
+         "episode": "18"
+        }
+       },
+       {
+        "index": 7,
+        "duration": "0:23:53",
+        "size": 5746470912,
+        "itemType": "Episode",
+        "item": {
+         "title": "The Siege of the North Part 1",
+         "type": "Episode",
+         "season": "1",
+         "episode": "19"
+        }
+       },
+       {
+        "index": 8,
+        "duration": "0:24:03",
+        "size": 5784655872,
+        "itemType": "Episode",
+        "item": {
+         "title": "The Siege of the North Part 2",
+         "type": "Episode",
+         "season": "1",
+         "episode": "20"
+        }
+       },
+       {
+        "index": 9,
+        "duration": "0:23:51",
+        "size": 5739755520,
+        "itemType": "Episode",
+        "item": {
+         "title": "The Northern Air Temple - With Commentary",
+         "type": "Episode",
+         "season": "1",
+         "episode": "17"
+        }
+       },
+       {
+        "index": 10,
+        "duration": "0:24:02",
+        "size": 5783906304,
+        "itemType": "Episode",
+        "item": {
+         "title": "The Waterbending Master - With Commentary",
+         "type": "Episode",
+         "season": "1",
+         "episode": "18"
+        }
+       },
+       {
+        "index": 11,
+        "duration": "0:23:53",
+        "size": 5746470912,
+        "itemType": "Episode",
+        "item": {
+         "title": "The Siege of the North Part 1 - With Commentary",
+         "type": "Episode",
+         "season": "1",
+         "episode": "19"
+        }
+       },
+       {
+        "index": 12,
+        "duration": "0:24:03",
+        "size": 5784655872,
+        "itemType": "Episode",
+        "item": {
+         "title": " The Siege of the North Part 2 - With Commentary",
+         "type": "Episode",
+         "season": "1",
+         "episode": "20"
+        }
+       },
+       {
+        "index": 13,
+        "duration": "0:03:16",
+        "size": 212262912,
+        "itemType": "Extra",
+        "item": {
+         "title": "Behind the Scenes with Avatar Cast & Crew",
+         "type": "Extra",
+         "season": "0",
+         "episode": "10"
+        }
+       },
+       {
+        "index": 14,
+        "duration": "0:15:01",
+        "size": 976951296,
+        "itemType": "Extra",
+        "item": {
+         "title": "Avatar Pilot Episode with Commentary",
+         "type": "Extra",
+         "season": "0",
+         "episode": "11"
+        }
+       },
+       {
+        "index": 15,
+        "duration": "0:06:13",
+        "size": 403980288,
+        "itemType": "Extra",
+        "item": {
+         "title": "The Making of Avatar - Inside the Sound Studio",
+         "type": "Extra",
+         "season": "0",
+         "episode": "12"
+        }
+       },
+       {
+        "index": 16,
+        "duration": "0:25:53",
+        "size": 1682135040,
+        "itemType": "Extra",
+        "item": {
+         "title": "The Making of Avatar - Inside the Korean Animation Studios",
+         "type": "Extra",
+         "season": "0",
+         "episode": "13"
+        }
+       }
+      ]
      }
     ]
    }

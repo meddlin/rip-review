@@ -1,7 +1,7 @@
 // What is already on the NAS, plus safe file operations there.
 import { promises as fs } from 'node:fs'
 import path from 'node:path'
-import { parseEpisode, parseFolderName, parseRsyncProgress, VIDEO_EXT, type LibraryEntry, type RsyncProgress } from '../lib/media'
+import { EXTRA_FOLDERS, parseEpisode, parseFolderName, parseRsyncProgress, VIDEO_EXT, type LibraryEntry, type RsyncProgress } from '../lib/media'
 import type { VideoPlan } from '../lib/plan'
 import type { LibraryIndex } from '../lib/tracker'
 import { config } from './config'
@@ -47,6 +47,23 @@ export async function scanShows(): Promise<ShowEntry[]> {
       seasons.push({ season: Number(m[1]), folder: s, episodes: episodes.sort((a, b) => a.episode - b.episode) })
     }
     out.push({ name, ...parseFolderName(name), seasons: seasons.sort((a, b) => a.season - b.season) })
+  }
+  return out
+}
+
+/** A show's bonus features on the NAS: the videos in its own extras folders (extras/, featurettes/…). */
+export async function showExtras(name: string): Promise<{ folder: string; files: string[] }[]> {
+  const root = path.join(config.tvDir, name)
+  assertInside(config.tvDir, root)
+  const wanted = new Set<string>(EXTRA_FOLDERS)
+  const out: { folder: string; files: string[] }[] = []
+  for (const folder of await dirs(root)) {
+    if (!wanted.has(folder.toLowerCase())) continue
+    let files: string[] = []
+    try {
+      files = (await fs.readdir(path.join(root, folder))).filter((f) => VIDEO_EXT.has(path.extname(f).toLowerCase())).sort(naturalCompare)
+    } catch {}
+    if (files.length) out.push({ folder, files })
   }
   return out
 }

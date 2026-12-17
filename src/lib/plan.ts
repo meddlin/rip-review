@@ -13,6 +13,9 @@ export type PlanFile = {
   // Commentary tracks (0-based): each is saved as its own bonus feature, "<name> - Commentary", with the
   // video and only that track, and left out of this file's own copy (audio must then list what it keeps).
   commentary?: number[]
+  // TV: this bonus feature is the commentary version of that episode on this disc. It's named after the
+  // episode like a commentary track saved on its own: "Show/extras/Show - S01E17 - Name - Commentary.mkv".
+  commentaryFor?: number
 }
 
 export type VideoSaveInput = {
@@ -85,17 +88,22 @@ export function planVideoSave(input: VideoSaveInput): VideoPlan {
   if (numbers.some((n) => !Number.isInteger(n) || n < 1)) errors.push('Episode numbers must be 1 or more.')
   if (new Set(numbers).size !== numbers.length) errors.push('Two titles have the same episode number.')
   const width = Math.max(2, String(Math.max(1, ...numbers)).length)
+  const episodeDest = new Map<number, string>()
   episodes.forEach((f, k) => {
     const n = numbers[k]
     const rawName = f.name?.trim() || input.episodeNames?.[n] || ''
     const name = rawName ? ` - ${cleanName(rawName)}` : ''
-    moves.push({ rel: f.rel, dest: `${folder}/Season ${pad(season)}/${title} - S${pad(season)}E${pad(n, width)}${name}${ext(f.rel)}` })
+    const dest = `${folder}/Season ${pad(season)}/${title} - S${pad(season)}E${pad(n, width)}${name}${ext(f.rel)}`
+    episodeDest.set(n, dest)
+    moves.push({ rel: f.rel, dest })
   })
   // Name extras after this disc's episodes: ARM restarts title numbers on every disc, so
   // "title_t04.mkv" from disc 1 and disc 2 would otherwise collide in the show's extras folder.
   const discTag = numbers.length ? ` (E${pad(Math.min(...numbers), width)}-E${pad(Math.max(...numbers), width)})` : ''
   for (const f of input.files.filter((x) => x.role === 'extra' || x.role === 'main')) {
-    moves.push({ rel: f.rel, dest: `${folder}/${f.extraFolder ?? 'extras'}/${extraFile(f, `S${pad(season)}${discTag} `)}` })
+    const of = f.role === 'extra' && f.commentaryFor !== undefined ? episodeDest.get(f.commentaryFor) : undefined
+    const dest = of ? commentaryDest(of.replace(/\.[^./]+$/, ext(f.rel)), folder) : `${folder}/${f.extraFolder ?? 'extras'}/${extraFile(f, `S${pad(season)}${discTag} `)}`
+    moves.push({ rel: f.rel, dest })
   }
   return finish(moves, reject, errors, folder, input.files)
 }

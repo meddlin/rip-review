@@ -3,8 +3,9 @@ import { promises as fs } from 'node:fs'
 import path from 'node:path'
 import { createMiddleware, createServerFn } from '@tanstack/react-start'
 import { AUDIO_EXT, findDuplicates, folderName, formatSize, guessRoles, parseFolderName, parseMbid, type VideoRole } from '../lib/media'
-import { rankDiscs } from '../lib/discdb'
+import { rankDiscs, type RipFile } from '../lib/discdb'
 import { planVideoSave, type PlannedMove, type VideoSaveInput } from '../lib/plan'
+import type { NasShow } from '../lib/nas'
 import type { ScanStatus } from '../lib/barcode'
 import type { TrackerInput } from '../lib/tracker'
 import { armJobs } from './arm'
@@ -16,7 +17,7 @@ import { isAuthed, login, logout, requireAuth } from './auth'
 import * as beets from './beets'
 import { config, publicConfig } from './config'
 import { recentSaves, recordSave, savesForLabel } from './history'
-import { inPlaceConflicts, libraryIndex, moveFile, moveKeepingAudio, mountProblems, nextEpisode, renameInLibrary, reorganizeInPlace, scanMovies, scanShows } from './library'
+import { inPlaceConflicts, libraryIndex, moveFile, moveKeepingAudio, mountProblems, nextEpisode, renameInLibrary, reorganizeInPlace, scanMovies, scanShows, showExtras } from './library'
 import { getRelease, searchReleases } from './musicbrainz'
 import { probe } from './probe'
 import { previewInfo } from './preview'
@@ -118,7 +119,8 @@ export const getVideoRip = createServerFn({ method: 'GET' }).middleware([authed]
       rels.map(async (rel) => {
         const p = path.join(folder, rel)
         const st = await fs.stat(p)
-        return { rel, size: st.size, modified: Math.round(st.mtimeMs), length: (await probe(p)).duration }
+        const { duration, audio } = await probe(p)
+        return { rel, size: st.size, modified: Math.round(st.mtimeMs), length: duration, audio }
       }),
     )
     const armJob = src.origin === 'staging' ? armJobForFolder(folder) : null
@@ -158,6 +160,7 @@ export const checkVideoTarget = createServerFn({ method: 'GET' }).middleware([au
         duplicates: dups.map((d) => ({ name: d.name, files: d.files })),
         history: savesForLabel(data.label),
         existingShowFolder: null,
+        show: null as NasShow | null,
         nextEpisode: 1,
       }
     }
@@ -167,6 +170,8 @@ export const checkVideoTarget = createServerFn({ method: 'GET' }).middleware([au
       duplicates: [],
       history: savesForLabel(data.label),
       existingShowFolder: show?.name ?? null,
+      // The show as it is on the NAS, for the review page's "Already on the NAS" panel
+      show: show ? ({ name: show.name, seasons: show.seasons.map(({ season, episodes }) => ({ season, episodes })), extras: await showExtras(show.name) } satisfies NasShow) : null,
       nextEpisode: nextEpisode(show, data.season),
       seasons: show?.seasons.map((s) => ({ season: s.season, episodes: s.episodes.map((e) => e.episode) })) ?? [],
     }
@@ -175,7 +180,7 @@ export const checkVideoTarget = createServerFn({ method: 'GET' }).middleware([au
 /** Match this rip against TheDiscDB: names, types and episode numbers for its titles. */
 export const discdbLookup = createServerFn({ method: 'POST' })
   .middleware([authed])
-  .validator((d: { type: 'movie' | 'tv'; title: string; year: string; files: { rel: string; length: number | null }[] }) => d)
+  .validator((d: { type: 'movie' | 'tv'; title: string; year: string; files: RipFile[] }) => d)
   .handler(async ({ data }) => {
     if (!data.title.trim()) return { matches: [] }
     const media = await searchDiscDb(data.title, data.year)

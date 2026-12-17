@@ -11,7 +11,10 @@ export type DdbDisc = { index?: number; name: string; format: string; titles: Dd
 export type DdbRelease = { title: string; year?: number | null; upc?: string | null; discs: DdbDisc[] }
 export type DdbMedia = { title: string; year: number | null; type: string; externalids?: { tmdb?: string | null; imdb?: string | null } | null; releases: DdbRelease[] }
 
-export type RipFile = { rel: string; length: number | null }
+/** One audio track of a rip file, as ffprobe reports it. */
+export type AudioTrack = { language: string | null; codec: string; channels: number | null; title: string | null }
+
+export type RipFile = { rel: string; length: number | null; audio?: AudioTrack[] }
 
 export type Suggestion = {
   rel: string
@@ -20,6 +23,8 @@ export type Suggestion = {
   name?: string
   season?: number
   episode?: number
+  audio?: number[] // 0-based audio tracks to keep when saving; absent = all of them
+  commentaryFor?: number // a bonus feature that is the commentary version of this episode
   note: string // shown under the file name, e.g. "TheDiscDB: Featurette · The Making of HEAT"
 }
 
@@ -67,9 +72,44 @@ export function extraFolderFor(type: string): ExtraFolder {
   return 'extras'
 }
 
-/** "Jet - No Intro" -> "Jet" (versions of the same episode share a name). */
+// " - With Commentary", " (Commentary and Regular Audio Tracks)": a suffix naming a commentary version
+const COMMENTARY_SUFFIX = /\s*[-–(]\s*(?:with\s+)?(?:audio\s+)?commentary\b.*$/i
+
+/** "Jet - No Intro" / "Jet - With Commentary" -> "Jet" (versions of the same episode share a name). */
 export function cleanEpisodeName(title: string) {
-  return title.replace(/\s*[-–(]\s*(no|with|without)\s+intro\)?\s*$/i, '').trim()
+  return title
+    .trim()
+    .replace(COMMENTARY_SUFFIX, '')
+    .replace(/\s*[-–(]\s*(no|with|without)\s+intro\)?\s*$/i, '')
+    .trim()
+}
+
+/**
+ * How TheDiscDB's name says an episode's audio differs: a commentary version ("- With Commentary"),
+ * which may also carry the regular soundtrack ("- With Commentary and Regular Audio Tracks").
+ */
+export function commentaryVariant(title: string): { commentary: boolean; regularToo: boolean } {
+  const m = title.trim().match(COMMENTARY_SUFFIX)
+  if (!m) return { commentary: false, regularToo: false }
+  return { commentary: true, regularToo: /\b(regular|original|normal|standard|feature)\b/i.test(m[0]) }
+}
+
+const trackKey = (t: AudioTrack) => `${t.language ?? ''}|${t.codec}|${t.channels ?? ''}`
+
+/**
+ * The tracks of `more` that `fewer` doesn't have, when `more` has every track of `fewer` (matched by
+ * language, codec and channels) and something besides; otherwise null. 0-based track numbers of `more`.
+ * When a track of `fewer` matches more than one, the first is taken, or the last with `fromEnd`
+ * (a commentary track usually comes after the regular soundtrack's).
+ */
+export function extraTracks(more: AudioTrack[], fewer: AudioTrack[], fromEnd = false): number[] | null {
+  const left = more.map((t, i) => ({ i, key: trackKey(t) }))
+  for (const t of fewer) {
+    const at = fromEnd ? left.findLastIndex((x) => x.key === trackKey(t)) : left.findIndex((x) => x.key === trackKey(t))
+    if (at < 0) return null
+    left.splice(at, 1)
+  }
+  return left.length ? left.map((x) => x.i) : null
 }
 
 const ripIndex = (rel: string) => {
@@ -148,6 +188,7 @@ export function alignTitles(files: RipFile[], titles: DdbTitle[]): Pair[] {
 export function suggestFromDisc(files: RipFile[], disc: DdbDisc, kind: 'movie' | 'tv'): Omit<DiscMatch, 'media' | 'year' | 'type' | 'tmdbId' | 'release'> {
   const pairs = alignTitles(files, disc.titles)
   const suggestions: Suggestion[] = []
+  const variants = new Map<string, { commentary: boolean; regularToo: boolean }>() // episode rel -> its commentary variant
   const seasons: number[] = []
   for (const p of pairs) {
     const f = files[p.file]
@@ -168,6 +209,7 @@ export function suggestFromDisc(files: RipFile[], disc: DdbDisc, kind: 'movie' |
         suggestions.push({ rel: f.rel, role: 'playall', note })
       } else {
         if (season !== null) seasons.push(season)
+        variants.set(f.rel, commentaryVariant(item.title))
         suggestions.push({ rel: f.rel, role: 'episode', season: season ?? undefined, episode, name: cleanEpisodeName(item.title), note })
       }
     } else {
@@ -186,20 +228,74 @@ export function suggestFromDisc(files: RipFile[], disc: DdbDisc, kind: 'movie' |
     suggestions.push({ rel: f.rel, role: 'ignore', note: 'Same length as the main feature: another copy of the main feature, so it is set aside.' })
   }
 
-  // The same episode twice (e.g. "With Intro" and "No Intro"): keep the longer version.
+  // The same episode more than once. Versions with different video ("With Intro" / "No Intro"):
+  // keep the longest. Commentary versions (same video, other audio): the episode keeps the regular
+  // soundtrack and the commentary is saved as its own bonus feature, never as the episode.
   const byEpisode = new Map<string, Suggestion[]>()
   for (const s of suggestions) {
     if (s.role !== 'episode') continue
     const key = `${s.season ?? ''}:${s.episode}`
     byEpisode.set(key, [...(byEpisode.get(key) ?? []), s])
   }
-  const lengthOf = (rel: string) => files.find((f) => f.rel === rel)?.length ?? 0
+  const fileOf = (rel: string) => files.find((f) => f.rel === rel)
+  const lengthOf = (rel: string) => fileOf(rel)?.length ?? 0
+  const audioOf = (rel: string) => fileOf(rel)?.audio
+  const longestFirst = (list: Suggestion[]) => [...list].sort((x, y) => lengthOf(y.rel) - lengthOf(x.rel))
   for (const group of byEpisode.values()) {
-    if (group.length < 2) continue
-    group.sort((x, y) => lengthOf(y.rel) - lengthOf(x.rel))
-    for (const s of group.slice(1)) {
+    const plain = longestFirst(group.filter((s) => !variants.get(s.rel)?.commentary))
+    if (plain.length === group.length && group.length < 2) continue
+    // A commentary version has only the commentary, or the regular soundtrack too: fewer or more audio
+    // tracks than the regular version, when the tracks are known; otherwise what TheDiscDB's name says.
+    const ref = plain[0] && audioOf(plain[0].rel)
+    const carriesRegular = (s: Suggestion) => {
+      const tracks = audioOf(s.rel)
+      if (ref && tracks && tracks.length !== ref.length) return tracks.length > ref.length
+      return variants.get(s.rel)?.regularToo ?? false
+    }
+    const comm = group.filter((s) => variants.get(s.rel)?.commentary)
+    const both = longestFirst(comm.filter(carriesRegular))
+    const only = longestFirst(comm.filter((s) => !carriesRegular(s)))
+
+    const episode = plain[0] ?? both[0] ?? null
+    const commentary = only[0] ?? (plain[0] ? both[0] : undefined) ?? null
+    const n = `E${group[0].episode}`
+    for (const s of plain.slice(1)) {
       s.role = 'ignore'
-      s.note += ` (another version of E${s.episode}; the longer one is kept)`
+      s.note += ` (another version of ${n}; the longer one is kept)`
+    }
+    if (episode && episode !== plain[0]) {
+      // No copy with only the regular soundtrack: the episode is the copy with both, minus the commentary
+      const keep = only[0] && audioOf(episode.rel) && audioOf(only[0].rel) && extraTracks(audioOf(episode.rel)!, audioOf(only[0].rel)!, true)
+      if (keep) {
+        episode.audio = keep
+        episode.note += ` (has the regular and commentary audio; saved with the regular audio only, the commentary is saved as a bonus feature)`
+      } else {
+        episode.note += ` (has the regular and commentary audio; the only copy of ${n} with the regular soundtrack, so it is kept with all its audio)`
+      }
+    }
+    if (commentary) {
+      const base = commentary.name || cleanEpisodeName(group[0].name ?? '')
+      commentary.role = 'extra'
+      commentary.extraFolder = 'extras'
+      commentary.name = `${base} - Commentary`
+      commentary.commentaryFor = group[0].episode
+      if (commentary === both[0] && episode) {
+        // Only a copy with both soundtracks: keep just the tracks the episode doesn't have
+        const keep = audioOf(commentary.rel) && audioOf(episode.rel) && extraTracks(audioOf(commentary.rel)!, audioOf(episode.rel)!)
+        if (keep) commentary.audio = keep
+        commentary.note += keep
+          ? ` (commentary for ${n}: saved as a bonus feature with only the commentary audio)`
+          : ` (commentary for ${n}: saved as a bonus feature with all its audio; its commentary track could not be told apart)`
+      } else {
+        commentary.note += ` (commentary for ${n}: saved as a bonus feature${episode ? '' : `; this disc has no copy of ${n} with the regular soundtrack`})`
+      }
+    }
+    for (const s of comm) {
+      if (s === episode || s === commentary) continue
+      s.role = 'ignore'
+      s.note += carriesRegular(s)
+        ? ` (has the regular and commentary audio together; ${n} and its commentary are saved separately)`
+        : ` (another commentary copy of ${n}; the longer one is kept)`
     }
   }
 

@@ -35,6 +35,7 @@ import { isConfident, type DiscMatch } from '~/lib/discdb'
 import { clashingDests, destKey, type PlanFile } from '~/lib/plan'
 import { cn } from '~/lib/utils'
 import { VideoPlayer, darkButton } from '~/components/VideoPlayer'
+import { NasPanel } from '~/components/NasPanel'
 import { checkAudio, checkVideoTarget, discdbLookup, getVideoRip, previewVideoSave, rejectRip, saveVideo, tmdbEpisodes, tmdbSearch } from '~/server/fns'
 import { ExternalLink } from './__root'
 
@@ -295,7 +296,7 @@ function VideoReview() {
   const disc = useAsync(() => {
     const k = JSON.parse(discKey)
     if (!k.title) return Promise.resolve({ matches: [] as DiscMatch[] })
-    return discdbLookup({ data: { ...k, files: rip.files.map((f) => ({ rel: f.rel, length: f.length })) } })
+    return discdbLookup({ data: { ...k, files: rip.files.map((f) => ({ rel: f.rel, length: f.length, audio: f.audio })) } })
   }, discKey)
   const matches = disc.data?.matches ?? []
 
@@ -308,7 +309,7 @@ function VideoReview() {
       base.map((r) => {
         const s = by.get(r.rel)
         if (!s) return { ...r, note: 'Not found on this disc in TheDiscDB.' }
-        return { ...r, role: s.role, extraFolder: s.extraFolder ?? r.extraFolder, name: s.role === 'main' ? '' : (s.name ?? ''), episode: s.episode, note: s.note }
+        return { ...r, role: s.role, extraFolder: s.extraFolder ?? r.extraFolder, name: s.role === 'main' ? '' : (s.name ?? ''), episode: s.episode, audio: s.audio, commentaryFor: s.commentaryFor, note: s.note }
       }),
     )
     if (m.season !== null) setSeason(m.season)
@@ -344,9 +345,9 @@ function VideoReview() {
     firstEpisode: first,
     episodeNames,
     files: rows.map((r) => {
-      const { rel, role, extraFolder, order, name, episode, audio } = r
+      const { rel, role, extraFolder, order, name, episode, audio, commentaryFor } = r
       const commentary = commentaryOf(r)
-      return { rel, role, extraFolder, order, name, episode, audio, ...(commentary.length && { commentary }) }
+      return { rel, role, extraFolder, order, name, episode, audio, commentaryFor, ...(commentary.length && { commentary }) }
     }),
   }
   const previewKey = useDebounced(JSON.stringify(input), 300)
@@ -863,7 +864,7 @@ function VideoReview() {
                           <Input
                             value={r.name}
                             aria-label={`Name for ${r.rel}`}
-                            onChange={(e) => setRow(r.rel, { name: e.target.value })}
+                            onChange={(e) => setRow(r.rel, { name: e.target.value, commentaryFor: undefined })} // a typed name is used as it is
                             placeholder={r.role === 'episode' ? episodeNames[epNo] || 'Episode name' : (r.rel.split('/').pop() ?? '').replace(/\.[^.]+$/, '')}
                             className="h-8 min-w-44 xl:min-w-72"
                           />
@@ -967,6 +968,18 @@ function VideoReview() {
           </Table>
           {type === 'tv' && <p className="px-5 text-sm text-muted-foreground">Check the order against the episode list: disc order is usually, but not always, episode order.</p>}
         </Section>
+
+        {type === 'tv' && (
+          <NasPanel
+            show={target.data?.show ?? null}
+            loading={target.loading}
+            error={target.error}
+            season={season}
+            moves={plan?.moves ?? []}
+            tmdb={episodes.data ?? []}
+            folder={plan?.folder ?? null}
+          />
+        )}
 
         <Section step={5} title="Will be saved as" bodyClassName="flex flex-col gap-3">
           {preview.error && <ErrorText>{preview.error}</ErrorText>}

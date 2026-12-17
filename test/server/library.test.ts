@@ -9,7 +9,7 @@ vi.mock('../../src/server/config', () => ({ config }))
 const proc = vi.hoisted(() => ({ run: vi.fn(), runStreaming: vi.fn() }))
 vi.mock('../../src/server/util', async (importOriginal) => ({ ...(await importOriginal<typeof import('../../src/server/util')>()), ...proc }))
 
-import { inPlaceConflicts, libraryIndex, mountProblems, moveFile, moveKeepingAudio, nextEpisode, renameInLibrary, reorganizeInPlace, scanMovies, scanShows, type ShowEntry } from '../../src/server/library'
+import { inPlaceConflicts, libraryIndex, mountProblems, moveFile, moveKeepingAudio, nextEpisode, renameInLibrary, reorganizeInPlace, scanMovies, scanShows, showExtras, type ShowEntry } from '../../src/server/library'
 import type { VideoPlan } from '../../src/lib/plan'
 
 const tmp = useTempDir()
@@ -78,6 +78,28 @@ describe('scanShows', () => {
       [1, 'Season 1', [1, 2]],
       [2, 'Season 02', [1]],
     ])
+  })
+})
+
+describe('showExtras', () => {
+  it("lists the videos in a show's own bonus-feature folders, not its seasons or other folders", async () => {
+    const show = 'Avatar - The Last Airbender (2005)'
+    await makeFiles(config.tvDir, [
+      `${show}/extras/S01 (E09-E16) Behind the Scenes - The Voices of Avatar.mkv`,
+      `${show}/extras/S01 (E01-E08) Behind the Scenes Kung Fu Featurette.mkv`,
+      `${show}/extras/poster.jpg`,
+      `${show}/Featurettes/S01 (E09-E16) Ask the Creators Featurette.mkv`,
+      `${show}/behind the scenes/notes.txt`,
+      `${show}/Season 01/Avatar - The Last Airbender - S01E01 - The Boy in the Iceberg.mkv`,
+      `${show}/Misc/Something.mkv`,
+    ])
+    expect(await showExtras(show)).toEqual([
+      { folder: 'extras', files: ['S01 (E01-E08) Behind the Scenes Kung Fu Featurette.mkv', 'S01 (E09-E16) Behind the Scenes - The Voices of Avatar.mkv'] },
+      { folder: 'Featurettes', files: ['S01 (E09-E16) Ask the Creators Featurette.mkv'] },
+    ])
+  })
+  it('refuses a name outside the TV library', async () => {
+    await expect(showExtras('../movies')).rejects.toThrow(/outside/)
   })
 })
 
