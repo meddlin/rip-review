@@ -295,7 +295,7 @@ function VideoReview() {
   const disc = useAsync(() => {
     const k = JSON.parse(discKey)
     if (!k.title) return Promise.resolve({ matches: [] as DiscMatch[] })
-    return discdbLookup({ data: { ...k, files: rip.files.map((f) => ({ rel: f.rel, length: f.length })) } })
+    return discdbLookup({ data: { ...k, files: rip.files.map((f) => ({ rel: f.rel, length: f.length, audio: f.audio })) } })
   }, discKey)
   const matches = disc.data?.matches ?? []
 
@@ -308,7 +308,7 @@ function VideoReview() {
       base.map((r) => {
         const s = by.get(r.rel)
         if (!s) return { ...r, note: 'Not found on this disc in TheDiscDB.' }
-        return { ...r, role: s.role, extraFolder: s.extraFolder ?? r.extraFolder, name: s.role === 'main' ? '' : (s.name ?? ''), episode: s.episode, note: s.note }
+        return { ...r, role: s.role, extraFolder: s.extraFolder ?? r.extraFolder, name: s.role === 'main' ? '' : (s.name ?? ''), episode: s.episode, audio: s.audio, note: s.note }
       }),
     )
     if (m.season !== null) setSeason(m.season)

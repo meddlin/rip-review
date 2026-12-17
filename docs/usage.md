@@ -27,7 +27,8 @@ rip-review can sit on the home screen like an app, opening full screen without S
   - which title is the main feature,
   - each bonus feature's **name** and Jellyfin folder (`featurettes/`, `deleted scenes/`, `trailers/`, `interviews/`…),
   - for TV, each title's **season, episode number and name**, even when the disc's order isn't episode order,
-  - which titles are "Play All", a second version of an episode (for example "No Intro"), or a second copy of the main feature (ARM's renamed main feature when the same title was also ripped into `extras/`), which are set aside,
+  - which titles are "Play All", a shorter version of an episode (for example "No Intro"), or a second copy of the main feature (ARM's renamed main feature when the same title was also ripped into `extras/`), which are set aside,
+  - an episode's **commentary versions**: the copy with the regular soundtrack is the episode, and the commentary is saved as its own bonus feature, `<episode name> - Commentary` in `extras/`, so Jellyfin lists it with the show's extras. A copy that has the regular soundtrack and the commentary together is set aside when the disc also has each one on its own; when it doesn't, that copy is saved with only the tracks needed (the commentary track is told apart from the regular ones by comparing the copies' audio tracks), shown on the title's **Audio** button,
   - the TMDb id.
 
   Each title shows what TheDiscDB said about it. A menu lists other close matches (another edition or disc) with **Apply** and **Clear**. Titles TheDiscDB doesn't name (often logos or menus) keep ARM's file name; type a name if you want one. If your edition isn't catalogued, everything works as before, and you can add the disc at thediscdb.com.
