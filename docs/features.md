@@ -19,6 +19,7 @@ What rip-review adds to disc ripping that [ARM](https://github.com/automatic-rip
 - **Exact Jellyfin matching.** A TMDb search fills in title, year and TMDb id, and the folder gets `[tmdbid-…]` so Jellyfin never mismatches it. Fixes discs ARM leaves UNIDENTIFIED or guesses wrong.
 - **Watch any title in the browser.** Thumbnails plus an in-page player (streamed at 540p, HLS for Safari) to tell titles apart without downloading them.
 - **Choose the audio tracks to keep.** Drop dubbed languages to save space, or save a commentary as its own bonus feature, without re-encoding.
+- **Commentaries found by ear.** rip-review listens to each title's audio tracks and spots the commentary, even when the disc leaves it untitled, and tells it apart from dubs. It saves each commentary as its own bonus feature (`Heat (1995) - Commentary.mkv`) and keeps it out of the main file. An optional audio model on your own Ollama server gives a second opinion on tracks it isn't sure of.
 - **Browse the disc's own menus.** The optional disc viewer opens the disc in the drive, with its DVD or Blu-ray menus, in a browser tab, to confirm which title is "Deleted Scenes". It stays off the drive while ARM rips.
 
 ## Music

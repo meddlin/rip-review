@@ -13,6 +13,7 @@ rip_review_version: latest
 app_password: ""
 tmdb_api_key: ""
 musicbrainz_contact: ""
+ollama_url: ""
 picard_enabled: true
 disc_viewer_enabled: true
 arm_metadata_provider: tmdb
