@@ -239,6 +239,23 @@ describe('planVideoSave: names and explicit episode numbers', () => {
       'Avatar The Last Airbender (2005)/featurettes/S01 (E09-E10) Ask the Creators Featurette.mkv',
     ])
   })
+  it("names an episode's commentary version after the episode, like a commentary track saved on its own", () => {
+    const p = planVideoSave({
+      type: 'tv', title: 'Avatar - The Last Airbender', year: '2005', tmdbId: null, includeTmdbId: false, season: 1,
+      files: [
+        { rel: 'title_t05.mkv', role: 'episode', episode: 17, name: 'The Northern Air Temple' },
+        { rel: 'title_t09.mkv', role: 'extra', name: 'The Northern Air Temple - Commentary', commentaryFor: 17 },
+        // its episode isn't on this disc: an ordinary bonus feature
+        { rel: 'title_t10.mkv', role: 'extra', name: 'The Waterbending Master - Commentary', commentaryFor: 18 },
+      ],
+    })
+    expect(p.errors).toEqual([])
+    expect(p.moves.map((m) => m.dest)).toEqual([
+      'Avatar - The Last Airbender (2005)/Season 01/Avatar - The Last Airbender - S01E17 - The Northern Air Temple.mkv',
+      'Avatar - The Last Airbender (2005)/extras/Avatar - The Last Airbender - S01E17 - The Northern Air Temple - Commentary.mkv',
+      'Avatar - The Last Airbender (2005)/extras/S01 (E17-E17) The Waterbending Master - Commentary.mkv',
+    ])
+  })
   it('refuses two titles with the same episode number', () => {
     const p = planVideoSave({
       type: 'tv', title: 'Show', year: '', tmdbId: null, includeTmdbId: false, season: 1,

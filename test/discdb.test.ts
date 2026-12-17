@@ -146,7 +146,7 @@ describe('Avatar: The Last Airbender, Book One Disc Three (commentary versions)'
         }
       })
       it('saves the commentary-only copies as bonus features', () => {
-        expect(by['extras/title_t09.mkv']).toMatchObject({ role: 'extra', extraFolder: 'extras', name: 'The Northern Air Temple - Commentary' })
+        expect(by['extras/title_t09.mkv']).toMatchObject({ role: 'extra', extraFolder: 'extras', name: 'The Northern Air Temple - Commentary', commentaryFor: 17 })
         expect(by['extras/title_t12.mkv']).toMatchObject({ role: 'extra', name: 'The Siege of the North Part 2 - Commentary' })
         expect(by['extras/title_t09.mkv'].note).toContain('commentary for E17')
       })

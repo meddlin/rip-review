@@ -309,7 +309,7 @@ function VideoReview() {
       base.map((r) => {
         const s = by.get(r.rel)
         if (!s) return { ...r, note: 'Not found on this disc in TheDiscDB.' }
-        return { ...r, role: s.role, extraFolder: s.extraFolder ?? r.extraFolder, name: s.role === 'main' ? '' : (s.name ?? ''), episode: s.episode, audio: s.audio, note: s.note }
+        return { ...r, role: s.role, extraFolder: s.extraFolder ?? r.extraFolder, name: s.role === 'main' ? '' : (s.name ?? ''), episode: s.episode, audio: s.audio, commentaryFor: s.commentaryFor, note: s.note }
       }),
     )
     if (m.season !== null) setSeason(m.season)
@@ -345,9 +345,9 @@ function VideoReview() {
     firstEpisode: first,
     episodeNames,
     files: rows.map((r) => {
-      const { rel, role, extraFolder, order, name, episode, audio } = r
+      const { rel, role, extraFolder, order, name, episode, audio, commentaryFor } = r
       const commentary = commentaryOf(r)
-      return { rel, role, extraFolder, order, name, episode, audio, ...(commentary.length && { commentary }) }
+      return { rel, role, extraFolder, order, name, episode, audio, commentaryFor, ...(commentary.length && { commentary }) }
     }),
   }
   const previewKey = useDebounced(JSON.stringify(input), 300)
@@ -864,7 +864,7 @@ function VideoReview() {
                           <Input
                             value={r.name}
                             aria-label={`Name for ${r.rel}`}
-                            onChange={(e) => setRow(r.rel, { name: e.target.value })}
+                            onChange={(e) => setRow(r.rel, { name: e.target.value, commentaryFor: undefined })} // a typed name is used as it is
                             placeholder={r.role === 'episode' ? episodeNames[epNo] || 'Episode name' : (r.rel.split('/').pop() ?? '').replace(/\.[^.]+$/, '')}
                             className="h-8 min-w-44 xl:min-w-72"
                           />

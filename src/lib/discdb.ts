@@ -24,6 +24,7 @@ export type Suggestion = {
   season?: number
   episode?: number
   audio?: number[] // 0-based audio tracks to keep when saving; absent = all of them
+  commentaryFor?: number // a bonus feature that is the commentary version of this episode
   note: string // shown under the file name, e.g. "TheDiscDB: Featurette · The Making of HEAT"
 }
 
@@ -277,6 +278,7 @@ export function suggestFromDisc(files: RipFile[], disc: DdbDisc, kind: 'movie' |
       commentary.role = 'extra'
       commentary.extraFolder = 'extras'
       commentary.name = `${base} - Commentary`
+      commentary.commentaryFor = group[0].episode
       if (commentary === both[0] && episode) {
         // Only a copy with both soundtracks: keep just the tracks the episode doesn't have
         const keep = audioOf(commentary.rel) && audioOf(episode.rel) && extraTracks(audioOf(commentary.rel)!, audioOf(episode.rel)!)
