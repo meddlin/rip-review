@@ -2,7 +2,7 @@
 
 **Question.** TheDiscDB only catches a commentary when the disc's record has a separate "with commentary" copy. On most Blu-rays the commentary is just another audio track, usually without a title. Can rip-review tell from the sound alone which track is a commentary, in any language, without speech recognition?
 
-**Answer: yes, on the disc tested, with a wide margin and little CPU.** Speech-to-text plus a local LLM (qwen3:8b on the user's Ollama server) also got every track right, and covers what the audio score can't: a commentary-only title with no other track to compare against. Recommendation at the end.
+**Answer: yes, on the disc tested, with a wide margin and little CPU.** A local model on the user's Ollama server (gemma4:e2b, listening to the audio directly) also got every track right, dubs included, in about 1.5 s per track. It covers what the audio score can't: a commentary-only title with no other track to compare against. Recommendation at the end.
 
 Code: [`src/lib/commentary.ts`](../src/lib/commentary.ts) (scoring, pure), [`src/server/commentary.ts`](../src/server/commentary.ts) (ffmpeg sampler, `checkCommentary(file)`), tests in [`test/commentary.test.ts`](../test/commentary.test.ts) and [`test/server/commentary.test.ts`](../test/server/commentary.test.ts), with synthetic soundtracks from [`test/synthetic-audio.ts`](../test/synthetic-audio.ts). None of it is wired into saving.
 
@@ -62,48 +62,75 @@ Six 30 s samples per track (medians):
 
 On the VM, expect a few seconds of CPU per title (it's slower than the Mac, and DTS-HD MA and TrueHD decode cost more than the DTS core). Reading is the real cost. On a freshly ripped file it's mostly page cache. On a cold disk, 6 × 15 s halves it to ≈400 MB without changing any result above. The image needs nothing new: ffmpeg is already in it.
 
-## Second opinion: speech-to-text plus a local LLM (measured)
+## Second opinion: a local model on the Ollama server (measured)
 
-The idea: transcribe the samples of a track, then have a text model judge whether the transcript is people talking about making the show (commentary) or the characters' own lines. It needs no other track to compare against, so it also works on a commentary-only title, and in any language the transcriber handles.
+The audio score compares a track with another track. A model can instead judge a track by what is said in it: people talking about making the show (commentary), or the characters' own lines. That needs no other track to compare against, so it covers a commentary-only title, and it works in any language the model understands.
 
-**What's available.** The user's two Ollama servers (this Mac, Ollama 0.40.11; the RTX 3080 Ti machine at 192.168.1.164, 0.40.13, reachable from the VM) only have text and embedding models; none takes audio. So speech-to-text has to come from somewhere else. Nothing was installed for this test. Transcripts came from macOS 27's on-device `SpeechTranscriber` (Speech framework), which already had the English models, needed no permission prompt, and only runs on a Mac. Spanish and French models weren't installed (macOS would download them), so only the English tracks were transcribed. The scratch scripts (a 30-line Swift transcriber and a Python judge) aren't in the repo.
+**Setup.** The user's Ollama server on the RTX 3080 Ti machine (192.168.1.164, Ollama 0.40.13, 12 GB, reachable from the VM) had only text models, so `gemma4:e2b` was pulled for this test (4.59 GB, Q4_K_M, 4.6B parameters). It accepts audio in two ways:
 
-**Prompt.** The system prompt told qwen3:8b, run with temperature 0, thinking off and JSON output, that it gets imperfect transcripts of several 30 s samples of one track. It had to decide between COMMENTARY (people such as the director, writers or cast talking about making the show) and the SOUNDTRACK (only the characters' lines, in any language), and answer `{"commentary", "confidence", "evidence"}`. Each request held one track's 6 samples, about 550–800 prompt tokens.
+- `POST /v1/audio/transcriptions` (OpenAI-compatible multipart upload: `model`, `file` = WAV) returns a transcript.
+- `POST /api/chat` with the WAV files base64-encoded in a message's `images` field, the same field the Ollama CLI uses for audio files. Each 30 s clip costs about 770 prompt tokens, so 6 clips need `num_ctx` 8192 (the default 4096 is too small).
 
-**Results.** Same samples as above (6 × 30 s):
+The samples were the same 6 × 30 s per track as above: the 8 kHz samples, after the preview's AAC re-encode, resampled to 16 kHz mono WAV. So the model only heard sound below 4 kHz; clips decoded straight at 16 kHz can only be clearer. Every call used temperature 0, thinking off and JSON output. Scratch scripts, not in the repo, are in the session's scratchpad: `stt_ollama.py`, `judge2.py` and `direct.py`.
 
-| track | truth | qwen3:8b on the 3080 Ti | per sample (C = commentary, f = film) |
-|---|---|---|---|
-| `_t00` track 1 | main | not commentary (0.95) | f f **C** f – f |
-| `_t00` track 5 | commentary | commentary (0.95) | C **f** C C C C |
-| `_t09` (alone) | commentary | commentary (0.95), no other file needed | C **f** C C C C |
-| `_t01` track 1 | main | not commentary (0.95) | f f f – f f |
-| `_t01` track 5 | commentary | commentary (0.95) | C C C C C C |
+Two routes were tried:
 
-- **Per track: 5 of 5 right.** Per single sample: 2 wrong out of 28. In some samples the commentators are quiet and the transcript is just the film's dialogue underneath; on `_t00` that was 3 of 6, and the audio score was weakest in the same stretch. So the judgment has to cover the whole track, not one sample.
-- **qwen3:0.6b** (on the Mac) called every track "not commentary": too small for this.
-- **A simpler transcript check:** the share of a sample's words that aren't in the main track's transcript at the same moment. Commentary samples score 0.29–1.0 (0.00 where the commentators are quiet), and the main track scores 0 against itself. But it needs a same-language main track, so it adds little over the audio score.
+- **A. Transcribe, then judge:** gemma4:e2b transcribes each sample, then `qwen3:8b` (already on the server) gets one track's 6 transcripts and answers `{"commentary", "confidence", "evidence"}`. Its instructions: COMMENTARY means people such as the director, writers or cast talking about making the show; SOUNDTRACK means only the characters' lines, in any language.
+- **B. Judge straight from the audio:** gemma4:e2b gets one track's 6 clips in one request, with the same question, and is also asked for the spoken language.
 
-**Cost per track.**
+**Results**
 
-| step | cost |
+| track | truth | A: transcripts + qwen3:8b | B: gemma4 from audio | audio score (above) |
+|---|---|---|---|---|
+| `_t00` 1 | main | soundtrack | soundtrack, English | (the main track) |
+| `_t00` 2 | DTS core | soundtrack | soundtrack, English | same |
+| `_t00` 3 | Spanish dub | soundtrack | soundtrack, Spanish | dub |
+| `_t00` 4 | French dub | soundtrack | soundtrack, French | dub |
+| `_t00` 5 | **commentary** | **commentary** | **commentary**, English | **commentary** |
+| `_t09` (alone) | **commentary** | **commentary** | **commentary**, English | needs another file |
+| `_t01` 1 | main | soundtrack | soundtrack, English | (the main track) |
+| `_t01` 2 | DTS core | soundtrack | soundtrack, English | same |
+| `_t01` 3 | Spanish dub | soundtrack | soundtrack, Spanish | dub |
+| `_t01` 4 | French dub | soundtrack | soundtrack, French | dub |
+| `_t01` 5 | commentary (same layout) | **commentary** | **commentary**, English | **commentary** |
+
+- **Per track, both routes got 11 of 11.** Confidence was always 0.9–0.95, so it isn't calibrated and says nothing about how close a call was.
+- **One clip at a time, both get it wrong too often:**
+
+  | route | wrong | how |
+  |---|---|---|
+  | A | 7 of 62 | |
+  | B | 9 of 66 | Missed 3 of 6 commentary clips on `_t00` and 4 of 6 on `_t09`. One `_t01` scene fooled it on all four regular tracks. |
+
+  When the commentators pause, a clip is just the film's own dialogue; the audio score is weakest in the same stretch. So a judgment must always cover the whole track, never one clip.
+- **The transcripts are good**, French and Spanish included (for example "Este es un templo sagrado, no puedes tratarlo de esta forma…"). Route A produces text that could be shown to the reviewer.
+- **The language route B reports** can be checked against the track's language tag, to catch mislabelled dubs.
+- **Earlier dead ends:** qwen3:0.6b called every track "not commentary". macOS 27's on-device `SpeechTranscriber` transcribes English well (0.15–0.45 s per sample on the M4 Pro), but it's Mac-only, so it's no use on the VM.
+
+**Cost per track** on the RTX 3080 Ti, model already loaded:
+
+| step | time |
 |---|---|
-| Transcription (macOS `SpeechTranscriber`, M4 Pro) | 0.15–0.45 s per 30 s sample, ≈2 s per track, 21 MB RAM |
-| qwen3:8b on the RTX 3080 Ti | **≈0.5 s per track** once loaded; 6.3 s to load the model on the first call |
-| qwen3:8b on the Mac (M4 Pro) | ≈2.4 s per track; 3.8 s to load |
+| A: transcribe 6 × 30 s with gemma4:e2b | ≈3.1 s (0.52 s per clip, at most 0.76 s) |
+| A: qwen3:8b judgment | ≈0.5 s |
+| **A: total** | **≈3.6 s**, two models (4.6 + 5.2 GB) |
+| **B: gemma4:e2b, 6 clips in one request** | **≈1.5 s**, one model |
+| First call after the model was unloaded | +14 to 36 s to load gemma4:e2b; +2.5 s for qwen3:8b |
 
-**What the VM would need.** rip-review runs on Linux, so macOS's transcriber is out. The options, none installed or measured here:
+`/api/ps` reported implausible VRAM figures for gemma4:e2b (0.3 GB), so memory use wasn't measured. Both models together are about 10 GB on disk, within the card's 12 GB.
 
-- **A GPU speech-to-text server on the 3080 Ti machine**, such as faster-whisper or whisper.cpp with a large-v3-turbo-class model (about 1.5 GB, well within 12 GB). The VM would send it audio over HTTP. This adds nothing to the image, and the model also detects the language, which catches mislabelled dubs.
-- **whisper.cpp in the container:** +75–470 MB for the model, and CPU-only on the VM, roughly 20–40 s per track with `base`.
-
-Either way the judge is one Ollama `/api/chat` call per track to the 3080 Ti server. That server has to be up when it's needed, so this step should be optional: without it, rip-review falls back to the audio score and the reviewer.
+**What rip-review would need:** no change to the image. It sends 6 short WAV clips per track (≈1 MB each at 16 kHz) to the Ollama server over HTTP, which the ffmpeg sampler can decode with a 16 kHz variant of its arguments. The server has to be up when it's needed, so this step should be optional: without it, rip-review falls back to the audio score and the reviewer.
 
 ## Recommendation
 
-**Ship the audio score as the first signal; add transcription plus the qwen3:8b judge as an optional second opinion, only where the audio score can't decide.**
+**Ship the audio score as the first signal. Add gemma4:e2b on the Ollama server as an optional second opinion, judging the whole track straight from the audio, where the audio score can't decide.**
 
 1. Run `checkCommentary` on video titles with more than one audio track when a rip is scanned. Use 6 × 15 s samples to halve disc reading. Cache the result by path, size and mtime like `probe()`, and show it next to each track ("English · AC-3 stereo · sounds like a commentary, −13 dB").
 2. When saving: keep the main track and any `same` or `dub` tracks in the main file. File a `commentary` track as `extras/<name> - Commentary`, as TheDiscDB commentaries already are. Anything `unsure` goes to the reviewer.
-3. For commentary-only titles (like `_t09`) and `unsure` tracks, use the second opinion: transcribe the samples and ask qwen3:8b on the 3080 Ti server, which judged `_t09` correctly from its own transcript. That needs a speech-to-text service on that machine (the user's call; nothing was installed). Without it, compare a commentary-only title with the closest-length title's main track (the offset search works), after adding a stronger unrelated check.
-4. Collect a few more discs before trusting the thresholds: a movie Blu-ray with a 5.1 or 7.1 main track (this disc is stereo throughout), a DVD, a disc with two commentaries or an audio-description track, and a foreign-language commentary for the transcript route. Audio description is also the film turned down with a voice on top, so the audio score will call it a commentary. Its track title or flag usually says so, and the LLM judge could be asked about it too.
+3. For commentary-only titles (like `_t09`) and `unsure` tracks, ask gemma4:e2b on the Ollama server (route B: one request, 6 clips, ≈1.5 s): it judged every track right, including `_t09` alone. Make the server's address a setting and skip this step when it isn't set or doesn't answer. Use route A only if showing the reviewer what was said is worth about 2 s more and a second model. When the two signals disagree, show both and let the reviewer decide.
+4. Before trusting either, collect a few more discs:
+   - a movie Blu-ray with a 5.1 or 7.1 main track (this disc is stereo throughout)
+   - a DVD
+   - a disc with two commentaries
+   - an audio-description track, which is also the film turned down with a voice on top, so the audio score will call it a commentary; its track title or flag usually says so, and the model can be asked about it too
+   - a foreign-language commentary
