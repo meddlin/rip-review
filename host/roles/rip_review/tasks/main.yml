@@ -82,6 +82,7 @@
     - { key: APP_PASSWORD, value: "'{{ app_password }}'" }
     - { key: TMDB_API_KEY, value: "'{{ tmdb_api_key }}'" }
     - { key: MUSICBRAINZ_CONTACT, value: "'{{ musicbrainz_contact }}'" }
+    - { key: OLLAMA_URL, value: "{{ ollama_url }}", state: "{{ 'present' if ollama_url else 'absent' }}" }
     - { key: TZ, value: "{{ timezone }}" }
     - { key: ARM_URL, value: "http://host.docker.internal:{{ arm_web_port }}" }
     - { key: ARM_PUBLIC_PORT, value: "{{ arm_web_port }}" }

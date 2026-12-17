@@ -1,10 +1,10 @@
-# Finding commentary tracks by listening (prototype)
+# Finding commentary tracks by listening
 
 **Question.** TheDiscDB only catches a commentary when the disc's record has a separate "with commentary" copy. On most Blu-rays the commentary is just another audio track, usually without a title. Can rip-review tell from the sound alone which track is a commentary, in any language, without speech recognition?
 
-**Answer: yes, on the disc tested, with a wide margin and little CPU.** A local model on the user's Ollama server (gemma4:e2b, listening to the audio directly) also got every track right, dubs included, in about 1.5 s per track. It covers what the audio score can't: a commentary-only title with no other track to compare against. Recommendation at the end.
+**Answer: yes, on the disc tested, with a wide margin and little CPU.** It's now built into the review page ([below](#in-rip-review)). A local model on the user's Ollama server (gemma4:e2b, listening to the audio directly) also got every track right, dubs included, in about 1.5 s per track. It covers what the audio score can't: a commentary-only title with no other track to compare against. Recommendation at the end.
 
-Code: [`src/lib/commentary.ts`](../src/lib/commentary.ts) (scoring, pure), [`src/server/commentary.ts`](../src/server/commentary.ts) (ffmpeg sampler, `checkCommentary(file)`), tests in [`test/commentary.test.ts`](../test/commentary.test.ts) and [`test/server/commentary.test.ts`](../test/server/commentary.test.ts), with synthetic soundtracks from [`test/synthetic-audio.ts`](../test/synthetic-audio.ts). None of it is wired into saving.
+Code: [`src/lib/commentary.ts`](../src/lib/commentary.ts) (scoring, pure), [`src/server/commentary.ts`](../src/server/commentary.ts) (ffmpeg sampler, `checkCommentary(file)`, and `audioCheck(file)`, which the review page calls), [`src/server/ollama.ts`](../src/server/ollama.ts) (the model's second opinion), tests in [`test/commentary.test.ts`](../test/commentary.test.ts), [`test/server/commentary.test.ts`](../test/server/commentary.test.ts) and [`test/server/ollama.test.ts`](../test/server/ollama.test.ts), with synthetic soundtracks from [`test/synthetic-audio.ts`](../test/synthetic-audio.ts). How it's used on the review page is in [usage.md](usage.md) and [below](#in-rip-review).
 
 ## How it works
 
@@ -107,6 +107,10 @@ Two routes were tried:
 - **The language route B reports** can be checked against the track's language tag, to catch mislabelled dubs.
 - **Earlier dead ends:** qwen3:0.6b called every track "not commentary". macOS 27's on-device `SpeechTranscriber` transcribes English well (0.15–0.45 s per sample on the M4 Pro), but it's Mac-only, so it's no use on the VM.
 
+**Different stretches of the same tracks.** The 11 of 11 above came from one set of clips per track. To check the model isn't just lucky with those, two more sets were cut from the real titles at other points (each clip 30 s of continuous audio, decoded at 16 kHz from the app's preview stream), for the 8 tracks that matter (`_t00` 1–5, `_t01` 1 and 5, `_t09`). The model got all **16 of 16** right, with the prompt above and with the app's slightly reworded one (film or TV episode), at 0.9–1.9 s per track.
+
+What does throw it: clips that splice two unrelated moments. A test file built by joining the original 30 s clips end to end, sampled at other start times so that each clip was half one scene and half another, made it call both commentaries soundtrack. Real titles don't have splices like that, but it shows the answer depends on which moments it hears, so the audio score stays the first signal.
+
 **Cost per track** on the RTX 3080 Ti, model already loaded:
 
 | step | time |
@@ -123,14 +127,18 @@ Two routes were tried:
 
 ## Recommendation
 
-**Ship the audio score as the first signal. Add gemma4:e2b on the Ollama server as an optional second opinion, judging the whole track straight from the audio, where the audio score can't decide.**
+**Ship the audio score as the first signal. Add gemma4:e2b on the Ollama server as an optional second opinion, judging the whole track straight from the audio, where the audio score can't decide.** Both are now built in (below). Before trusting either on more than this disc, collect a few more discs:
 
-1. Run `checkCommentary` on video titles with more than one audio track when a rip is scanned. Use 6 × 15 s samples to halve disc reading. Cache the result by path, size and mtime like `probe()`, and show it next to each track ("English · AC-3 stereo · sounds like a commentary, −13 dB").
-2. When saving: keep the main track and any `same` or `dub` tracks in the main file. File a `commentary` track as `extras/<name> - Commentary`, as TheDiscDB commentaries already are. Anything `unsure` goes to the reviewer.
-3. For commentary-only titles (like `_t09`) and `unsure` tracks, ask gemma4:e2b on the Ollama server (route B: one request, 6 clips, ≈1.5 s): it judged every track right, including `_t09` alone. Make the server's address a setting and skip this step when it isn't set or doesn't answer. Use route A only if showing the reviewer what was said is worth about 2 s more and a second model. When the two signals disagree, show both and let the reviewer decide.
-4. Before trusting either, collect a few more discs:
-   - a movie Blu-ray with a 5.1 or 7.1 main track (this disc is stereo throughout)
-   - a DVD
-   - a disc with two commentaries
-   - an audio-description track, which is also the film turned down with a voice on top, so the audio score will call it a commentary; its track title or flag usually says so, and the model can be asked about it too
-   - a foreign-language commentary
+- a movie Blu-ray with a 5.1 or 7.1 main track (this disc is stereo throughout)
+- a DVD
+- a disc with two commentaries
+- an audio-description track, which is also the film turned down with a voice on top, so the audio score will call it a commentary; its track title or flag usually says so, and the model can be asked about it too
+- a foreign-language commentary
+
+## In rip-review
+
+- **When.** The review page asks for each title it would save (main feature, episode, bonus feature), one title at a time, as soon as the page opens; *Listening for commentaries…* shows under the title being checked. `audioCheck(file)` keeps the result by path, size and mtime, in memory and in `STATE_DIR/commentary/`, so a title is listened to once. "Play all" and unwanted titles aren't checked.
+- **What it decides.** A track the audio score calls `commentary` is a commentary. A track it's `unsure` of, and the only track of a title at least 10 minutes long, go to the model when `OLLAMA_URL` is set (`OLLAMA_AUDIO_MODEL`, default `gemma4:e2b`): its answer decides. Without the setting, or when the server doesn't answer, those stay as they are; the page says the model couldn't be asked, and asks again after 5 minutes.
+- **What the page does with it.** Each commentary track found in a title with other tracks is marked *Audio 5 is a commentary: saved as its own bonus feature*, and set to **Save on its own (commentary)** in the title's audio list (each track: **Keep in this file**, **Save on its own (commentary)** or **Leave out**, with what the check made of it). A title with a single track that sounds like a commentary only gets a note; nothing changes on its own. Once tracks are chosen by hand, the choice is the reviewer's.
+- **Saving.** Each commentary is a copy of the title with the video, subtitles, chapters and only that track, written before the title itself is moved: `Heat (1995)/extras/Heat (1995) - Commentary.mkv`, `Show/extras/Show - S01E03 - Name - Commentary.mkv`, or next to a bonus feature that has one (`… - Commentary 1`, `… - Commentary 2` with several). The title is saved without its commentaries. If the save fails, copies whose title is still in staging are removed, so saving again works. Titles already in the library are rewritten in place, so a commentary can't be split off them there.
+- **Cost.** About 1–2 s of ffmpeg and scoring per title on the M4 Pro (more on the VM), plus about 1.5 s per track the model is asked about (14–40 s more when it has to load first). Each commentary saved on its own stores the video again.

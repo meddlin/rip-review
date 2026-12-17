@@ -6,7 +6,15 @@ import { film, voice } from '../synthetic-audio'
 const proc = vi.hoisted(() => ({ run: vi.fn(), runBuffer: vi.fn() }))
 vi.mock('../../src/server/util', async (importOriginal) => ({ ...(await importOriginal<typeof import('../../src/server/util')>()), ...proc }))
 
-import { checkCommentary, mainTracks, sampleArgs, samplePoints, sampleTracks } from '../../src/server/commentary'
+// and so is the audio model on the Ollama server
+const model = vi.hoisted(() => ({ askModel: vi.fn() }))
+vi.mock('../../src/server/ollama', async (importOriginal) => ({ ...(await importOriginal<typeof import('../../src/server/ollama')>()), ...model }))
+
+import { existsSync, mkdtempSync, readdirSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import path from 'node:path'
+import { config } from '../../src/server/config'
+import { audioCheck, checkCommentary, conclude, mainTracks, needsModel, sampleArgs, samplePoints, sampleTracks, SINGLE_TRACK_MIN_SECONDS, type TrackCheck } from '../../src/server/commentary'
 
 const ffprobeSays = (duration: string, languages: string[]) => ({
   code: 0,
@@ -25,6 +33,7 @@ function interleaved(tracks: Float32Array[]): Buffer {
 beforeEach(() => {
   proc.run.mockReset()
   proc.runBuffer.mockReset()
+  model.askModel.mockReset()
 })
 
 describe('samplePoints', () => {
@@ -128,5 +137,89 @@ describe('checkCommentary', () => {
   it('returns nothing when ffprobe can’t read the file', async () => {
     proc.run.mockResolvedValue({ code: 1, stdout: '', stderr: 'Invalid data' })
     expect(await checkCommentary('/rips/broken.mkv')).toEqual([])
+  })
+})
+
+describe('needsModel', () => {
+  const check = (track: number, verdict: TrackCheck['verdict']): TrackCheck => ({ track, language: 'eng', against: track ? 0 : null, verdict })
+
+  it('asks about the tracks the comparison isn’t sure of', () => {
+    expect(needsModel([check(0, 'main'), check(1, 'same'), check(2, 'unsure'), check(3, 'commentary'), check(4, 'unsure')], 1400)).toEqual([2, 4])
+  })
+  it('asks about a long title’s only track (a commentary-only copy), not a featurette’s', () => {
+    expect(needsModel([check(0, 'main')], SINGLE_TRACK_MIN_SECONDS)).toEqual([0])
+    expect(needsModel([check(0, 'main')], SINGLE_TRACK_MIN_SECONDS - 1)).toEqual([])
+  })
+})
+
+describe('conclude', () => {
+  it('takes the comparison’s commentaries, and the model’s answer where it was asked', () => {
+    const comparison = { gainDb: -13.44, shared: 0.5, missing: 0.02, extra: 0.86, lagSec: 0, votes: 0.83, segments: [] }
+    const results = conclude(
+      [
+        { track: 0, language: 'eng', against: null, verdict: 'main' },
+        { track: 1, language: 'eng', against: 0, verdict: 'commentary', comparison },
+        { track: 2, language: 'eng', against: 0, verdict: 'unsure', comparison: { ...comparison, gainDb: -5 } },
+        { track: 3, language: 'fre', against: 0, verdict: 'unsure', comparison: { ...comparison, gainDb: -3 } },
+      ],
+      new Map([
+        [2, { commentary: true, language: 'English', evidence: 'two people discussing the episode' }],
+        [3, { commentary: false, language: 'French', evidence: 'the characters speaking French' }],
+      ]),
+    )
+    expect(results.map((r) => [r.track, r.commentary])).toEqual([[0, false], [1, true], [2, true], [3, false]])
+    expect(results[1]).toEqual({ track: 1, language: 'eng', against: 0, verdict: 'commentary', gainDb: -13.4, commentary: true })
+    expect(results[2].model?.evidence).toBe('two people discussing the episode')
+  })
+})
+
+describe('audioCheck', () => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'commentary-'))
+  const title = (name: string) => {
+    const file = path.join(dir, name)
+    writeFileSync(file, name)
+    return file
+  }
+  beforeEach(() => {
+    config.stateDir = path.join(dir, 'state')
+    config.ollamaUrl = ''
+  })
+
+  it('asks the model about a long single-track title, and keeps the answer', async () => {
+    config.ollamaUrl = 'http://ollama.test:11434'
+    proc.run.mockResolvedValue(ffprobeSays('1431', ['eng']))
+    model.askModel.mockResolvedValue({ commentary: true, language: 'English', evidence: 'the creators talking' })
+    const file = title('t09.mkv')
+    const first = await audioCheck(file)
+    expect(first.tracks).toEqual([{ track: 0, language: 'eng', against: null, verdict: 'main', model: { commentary: true, language: 'English', evidence: 'the creators talking' }, commentary: true }])
+    expect(model.askModel).toHaveBeenCalledWith(file, 0, samplePoints(1431, 6, 30))
+    expect(await audioCheck(file)).toEqual(first)
+    expect(proc.run).toHaveBeenCalledTimes(1) // listened to once
+    expect(readdirSync(path.join(dir, 'state/commentary'))).toHaveLength(1)
+  })
+
+  it('doesn’t ask without an Ollama server', async () => {
+    proc.run.mockResolvedValue(ffprobeSays('1431', ['eng']))
+    expect((await audioCheck(title('alone.mkv'))).tracks[0].commentary).toBe(false)
+    expect(model.askModel).not.toHaveBeenCalled()
+  })
+
+  it('says when the model couldn’t answer, and doesn’t keep that on disk', async () => {
+    config.ollamaUrl = 'http://ollama.test:11434'
+    config.stateDir = path.join(dir, 'state-error')
+    proc.run.mockResolvedValue(ffprobeSays('1431', ['eng']))
+    model.askModel.mockRejectedValue(new Error('fetch failed'))
+    const result = await audioCheck(title('offline.mkv'))
+    expect(result.tracks[0].commentary).toBe(false)
+    expect(result.modelError).toBe("Couldn't ask gemma4:e2b for a second opinion: fetch failed")
+    expect(existsSync(path.join(dir, 'state-error/commentary'))).toBe(false)
+  })
+
+  it('listens to one title at a time, and once per title', async () => {
+    proc.run.mockResolvedValue(ffprobeSays('600', ['eng']))
+    const file = title('same.mkv')
+    const [a, b] = await Promise.all([audioCheck(file), audioCheck(file)])
+    expect(a).toEqual(b)
+    expect(proc.run).toHaveBeenCalledTimes(1)
   })
 })

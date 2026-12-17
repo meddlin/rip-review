@@ -10,6 +10,9 @@ export type PlanFile = {
   episode?: number // TV: explicit episode number (otherwise firstEpisode + order)
   order?: number // TV: episode order (0-based), used when no explicit number is set
   audio?: number[] // audio tracks to keep (0-based, in the file's order); unset keeps them all
+  // Commentary tracks (0-based): each is saved as its own bonus feature, "<name> - Commentary", with the
+  // video and only that track, and left out of this file's own copy (audio must then list what it keeps).
+  commentary?: number[]
 }
 
 export type VideoSaveInput = {
@@ -30,7 +33,8 @@ export type VideoSaveInput = {
 }
 
 // dest is relative to the movies/tv root. With audio, the saved file keeps only those audio tracks (sorted).
-export type PlannedMove = { rel: string; dest: string; audio?: number[] }
+// A copy (a commentary saved on its own) is written from rel without moving it: copies go before rel's own move.
+export type PlannedMove = { rel: string; dest: string; audio?: number[]; copy?: true }
 export type VideoPlan = { moves: PlannedMove[]; reject: string[]; errors: string[]; folder: string }
 
 const ext = (rel: string) => {
@@ -98,17 +102,46 @@ export function planVideoSave(input: VideoSaveInput): VideoPlan {
 
 function finish(moves: PlannedMove[], reject: string[], errors: string[], folder: string, files: PlanFile[]): VideoPlan {
   const byRel = new Map(files.map((f) => [f.rel, f]))
+  const copies: PlannedMove[] = []
   for (const m of moves) {
-    const audio = byRel.get(m.rel)?.audio
-    if (!audio) continue
-    if (!audio.length) errors.push(`Keep at least one audio track in ${m.rel}.`)
-    else if (audio.some((n) => !Number.isInteger(n) || n < 0)) errors.push(`Audio track numbers in ${m.rel} must be whole numbers, 0 or more.`)
-    else m.audio = [...new Set(audio)].sort((a, b) => a - b)
+    const f = byRel.get(m.rel)
+    const commentary = f?.commentary?.length ? [...new Set(f.commentary)].sort((a, b) => a - b) : []
+    if (commentary.some((n) => !Number.isInteger(n) || n < 0)) {
+      errors.push(`Commentary track numbers in ${m.rel} must be whole numbers, 0 or more.`)
+      continue
+    }
+    const audio = f?.audio?.filter((n) => !commentary.includes(n))
+    if (audio) {
+      if (!audio.length) errors.push(commentary.length ? `Every audio track kept in ${m.rel} is a commentary: keep one of its other tracks, or make it a bonus feature.` : `Keep at least one audio track in ${m.rel}.`)
+      else if (audio.some((n) => !Number.isInteger(n) || n < 0)) errors.push(`Audio track numbers in ${m.rel} must be whole numbers, 0 or more.`)
+      else m.audio = [...new Set(audio)].sort((a, b) => a - b)
+    }
+    commentary.forEach((track, k) => {
+      copies.push({ rel: m.rel, dest: commentaryDest(m.dest, folder, commentary.length > 1 ? k + 1 : 0), audio: [track], copy: true })
+    })
   }
-  const clashes = clashingDests(moves)
-  const clashing = moves.filter((m) => clashes.has(destKey(m.dest)))
+  // Each commentary is listed right after the title it comes from
+  const all = moves.flatMap((m) => [m, ...copies.filter((c) => c.rel === m.rel)])
+  const clashes = clashingDests(all)
+  const clashing = all.filter((m) => clashes.has(destKey(m.dest)))
   if (clashing.length) errors.push(`${clashing.length} titles would be saved to the same file name. They're marked below.`)
-  return { moves, reject, errors, folder }
+  return { moves: all, reject, errors, folder }
+}
+
+/**
+ * Where a title's commentary goes: next to it when the title is itself a bonus feature, otherwise in the
+ * folder's extras/, named after the title: "Heat (1995)/extras/Heat (1995) - Commentary.mkv",
+ * "Show/extras/Show - S01E03 - Name - Commentary.mkv". With several, they're numbered from 1.
+ */
+export function commentaryDest(dest: string, folder: string, number = 0): string {
+  const slash = dest.lastIndexOf('/')
+  const dir = dest.slice(0, slash)
+  const file = dest.slice(slash + 1)
+  const dot = file.lastIndexOf('.')
+  const [stem, extension] = dot > 0 ? [file.slice(0, dot), file.slice(dot)] : [file, '.mkv']
+  // The title's own folder is the movie's folder or a season's; anything else under it is a bonus-feature folder
+  const inExtras = dir.startsWith(`${folder}/`) && !/\/Season \d+$/.test(dir)
+  return `${inExtras ? dir : `${folder}/extras`}/${stem} - Commentary${number ? ` ${number}` : ''}${extension}`
 }
 
 /** Destinations are compared case-insensitively: the NAS share may not tell "X.mkv" from "x.mkv". */

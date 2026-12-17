@@ -1,7 +1,7 @@
 // Saving titles with only some of their audio tracks (the review page's "Audio" list): the built app in its own
 // process, with short videos made by ffmpeg, saved by the app's real ffmpeg. Run with `npm run test:integration`.
 import { execFileSync } from 'node:child_process'
-import { cpSync, existsSync, mkdirSync, readdirSync, writeFileSync } from 'node:fs'
+import { chmodSync, cpSync, existsSync, mkdirSync, readdirSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { startApp, type App } from './app'
@@ -117,8 +117,66 @@ describe('saving with only some audio tracks', () => {
     expect(existsSync(path.join(app.root, 'completed', RIP))).toBe(false)
   }, 30_000)
 
+  it('saves a commentary found in the movie as its own bonus feature, and the movie without it', async () => {
+    const rip = 'movies/Ronin (1998)'
+    const id = Buffer.from(rip).toString('base64url')
+    makeTitle(path.join(app.root, 'completed', rip, 'title_t00.mkv'))
+    // The check listens to every track (these test tones are nothing like a commentary)
+    const check = await app.call<{ tracks: { track: number; verdict: string; commentary: boolean }[] }>('checkAudio', { id, rel: 'title_t00.mkv' }, { method: 'GET' })
+    expect(check.tracks.map((t) => [t.track, t.commentary])).toEqual([[0, false], [1, false], [2, false]])
+    expect(check.tracks[0].verdict).toBe('main')
+
+    const files = [{ rel: 'title_t00.mkv', role: 'main', commentary: [2] }]
+    const p = await app.call<Plan>('previewVideoSave', input(files, { id, title: 'Ronin', year: '1998' }))
+    expect(p.plan.errors).toEqual([])
+    expect(p.plan.moves).toEqual([
+      { rel: 'title_t00.mkv', dest: 'Ronin (1998)/Ronin (1998).mkv', audio: [0, 1] },
+      { rel: 'title_t00.mkv', dest: 'Ronin (1998)/extras/Ronin (1998) - Commentary.mkv', audio: [2], copy: true },
+    ])
+    const { taskId } = await app.call<{ taskId: number }>('saveVideo', input(files, { id, title: 'Ronin', year: '1998' }))
+    expect(await finished(taskId)).toMatchObject({ status: 'done', message: expect.stringContaining('Saved 2 file(s)') })
+
+    const folder = path.join(app.root, 'nas/movies/Ronin (1998)')
+    expect(streams(path.join(folder, 'Ronin (1998).mkv')).audio).toEqual([
+      { language: 'eng', title: 'Surround 5.1', default: 1 },
+      { language: 'ger', title: 'Surround 5.1', default: 0 },
+    ])
+    expect(streams(path.join(folder, 'extras/Ronin (1998) - Commentary.mkv'))).toEqual({
+      types: ['video', 'audio', 'subtitle'],
+      audio: [{ language: 'eng', title: 'Stereo', default: 1 }],
+      chapters: ['One', 'Two'],
+    })
+    expect(readdirSync(path.join(folder, 'extras'))).toEqual(['Ronin (1998) - Commentary.mkv'])
+    expect(existsSync(path.join(app.root, 'completed', rip))).toBe(false)
+  }, 30_000)
+
+  it('takes the commentary back off the NAS when its title can\'t be saved, so saving again works', async () => {
+    const rip = 'tv/Avatar (2005)'
+    const id = Buffer.from(rip).toString('base64url')
+    makeTitle(path.join(app.root, 'completed', rip, 'title_t00.mkv'))
+    // The season folder can't be written to: the episode fails after its commentary was copied
+    const season = path.join(app.root, 'nas/tv/Avatar (2005)/Season 01')
+    mkdirSync(season, { recursive: true })
+    chmodSync(season, 0o555)
+    try {
+      const files = [{ rel: 'title_t00.mkv', role: 'episode', order: 0, audio: [0, 2], commentary: [2] }]
+      const { taskId } = await app.call<{ taskId: number }>('saveVideo', input(files, { id, type: 'tv', title: 'Avatar', year: '2005', season: 1, firstEpisode: 1 }))
+      expect(await finished(taskId)).toMatchObject({ status: 'failed' })
+      expect(readdirSync(path.join(app.root, 'nas/tv/Avatar (2005)/extras'))).toEqual([])
+      expect(existsSync(path.join(app.root, 'completed', rip, 'title_t00.mkv'))).toBe(true)
+    } finally {
+      chmodSync(season, 0o755)
+    }
+  }, 30_000)
+
   it('rewrites a movie already in the library in place, then renames it', async () => {
     makeTitle(path.join(app.root, 'nas/movies/Heat (1995)/Heat_t00.mkv'))
+    // It's rewritten in place, so a commentary can't be split off it
+    const split = await app.call<Plan>('previewVideoSave', {
+      ...input([{ rel: 'Heat_t00.mkv', role: 'main', commentary: [2] }]),
+      id: libraryId('Heat (1995)'), label: '', title: 'Heat', year: '1995',
+    })
+    expect(split.plan.errors).toEqual([expect.stringContaining('only works for a new rip')])
     const { taskId } = await app.call<{ taskId: number }>('saveVideo', {
       ...input([{ rel: 'Heat_t00.mkv', role: 'main', audio: [1] }]),
       id: libraryId('Heat (1995)'), label: '', title: 'Heat', year: '1995',

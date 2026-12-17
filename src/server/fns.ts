@@ -4,11 +4,12 @@ import path from 'node:path'
 import { createMiddleware, createServerFn } from '@tanstack/react-start'
 import { AUDIO_EXT, findDuplicates, folderName, formatSize, guessRoles, parseFolderName, parseMbid, type VideoRole } from '../lib/media'
 import { rankDiscs } from '../lib/discdb'
-import { planVideoSave, type VideoSaveInput } from '../lib/plan'
+import { planVideoSave, type PlannedMove, type VideoSaveInput } from '../lib/plan'
 import type { ScanStatus } from '../lib/barcode'
 import type { TrackerInput } from '../lib/tracker'
 import { armJobs } from './arm'
 import { armJobForFolder } from './armdb'
+import { audioCheck } from './commentary'
 import { searchDiscDb } from './discdb'
 import { gameDest, gameSource, hashIso, knownSha1, listGameRips } from './games'
 import { isAuthed, login, logout, requireAuth } from './auth'
@@ -138,6 +139,15 @@ export const getVideoRip = createServerFn({ method: 'GET' }).middleware([authed]
     }
   })
 
+/** Which audio tracks of one title are commentaries (src/server/commentary.ts). Takes a few seconds the first time. */
+export const checkAudio = createServerFn({ method: 'GET' }).middleware([authed])
+  .validator((d: { id: string; rel: string }) => d)
+  .handler(async ({ data }) => {
+    const { folder } = videoSource(data.id)
+    if (!(await videoFiles(folder)).includes(data.rel)) throw new Error(`Unknown file ${data.rel}`)
+    return audioCheck(path.join(folder, data.rel))
+  })
+
 /** Duplicates and existing-show info for the title currently typed in the review form. */
 export const checkVideoTarget = createServerFn({ method: 'GET' }).middleware([authed])
   .validator((d: { type: 'movie' | 'tv'; title: string; year: string; tmdbId: string | null; label: string; season: number; exclude?: string | null }) => d)
@@ -189,13 +199,19 @@ async function prepareVideoSave(data: SaveVideoData) {
   for (const f of data.files) if (!actual.has(f.rel)) throw new Error(`Unknown file ${f.rel}`)
   const audioErrors: string[] = []
   const files = await Promise.all(data.files.map(async (f) => {
-    if (!f.audio || f.role === 'ignore' || f.role === 'playall') return f
+    if (f.role === 'ignore' || f.role === 'playall') return f
+    if (f.commentary?.length && src.origin === 'library')
+      audioErrors.push(`Saving a commentary as its own file only works for a new rip, not a title already in the library: keep audio ${f.commentary.map((a) => a + 1).join(', ')} of ${f.rel} in the file, or leave it out.`)
+    if (!f.audio && !f.commentary?.length) return f
     const count = (await previewInfo(path.join(folder, f.rel))).audio.length
-    const missing = f.audio.filter((a) => a >= count)
+    const all = Array.from({ length: count }, (_, i) => i)
+    const missing = [...new Set([...(f.audio ?? []), ...(f.commentary ?? [])])].filter((a) => a >= count)
     if (missing.length) audioErrors.push(`${f.rel} has no audio track ${missing.map((a) => a + 1).join(', ')}.`)
-    // Every track ticked: nothing to leave out, so the file is moved as it is
-    const keepsAll = count > 0 && Array.from({ length: count }, (_, i) => i).every((i) => f.audio!.includes(i))
-    return keepsAll ? { ...f, audio: undefined } : f
+    // The title's own copy keeps the ticked tracks, minus the commentaries saved on their own
+    const audio = (f.audio ?? all).filter((a) => !f.commentary?.includes(a))
+    // Every track kept: nothing to leave out, so the file is moved as it is
+    const keepsAll = count > 0 && all.every((i) => audio.includes(i))
+    return { ...f, audio: keepsAll ? undefined : audio }
   }))
   let existingShowFolder: string | null = null
   let existingMovieFolder: string | null = null
@@ -225,27 +241,39 @@ export const saveVideo = createServerFn({ method: 'POST' }).middleware([authed])
     if (p.problems.length) throw new Error(p.problems.join(' '))
     if (p.conflicts.length) throw new Error(`Already on the NAS: ${p.conflicts.join(', ')}`)
     if (p.src.origin === 'library') return { taskId: reorganizeLibraryMovie(p.src.name, p, data).id }
-    const sizes = await Promise.all(p.plan.moves.map(async (m) => (await fs.stat(path.join(p.folder, m.rel))).size))
+    // Commentaries saved on their own are written from their title before the title itself is moved
+    const moves = [...p.plan.moves.filter((m) => m.copy), ...p.plan.moves.filter((m) => !m.copy)]
+    const sizes = await Promise.all(moves.map(async (m) => (await fs.stat(path.join(p.folder, m.rel))).size))
     const total = sizes.reduce((a, b) => a + b, 0)
     const task = addTask(`Save ${p.plan.folder}`, [p.folder], async (update) => {
       let done = 0
-      for (const [i, m] of p.plan.moves.entries()) {
-        const [src, dest] = [path.join(p.folder, m.rel), path.join(p.root, m.dest)]
-        update({ message: `Copying ${m.dest}${m.audio ? ` with ${tracksText(m.audio)} only` : ''}`, transfer: { done, total, rate: null } })
-        const copied = (bytes: number, rate: number | null) => {
-          const sofar = done + Math.min(bytes, sizes[i])
-          update({ progress: Math.round((sofar / (total || 1)) * 100), transfer: { done: sofar, total, rate } })
+      const copies: PlannedMove[] = [] // written so far
+      const moved = new Set<string>() // titles that have left staging
+      try {
+        for (const [i, m] of moves.entries()) {
+          const [src, dest] = [path.join(p.folder, m.rel), path.join(p.root, m.dest)]
+          update({ message: `Copying ${m.dest}${m.audio ? ` with ${tracksText(m.audio)} only` : ''}`, transfer: { done, total, rate: null } })
+          const copied = (bytes: number, rate: number | null) => {
+            const sofar = done + Math.min(bytes, sizes[i])
+            update({ progress: Math.round((sofar / (total || 1)) * 100), transfer: { done: sofar, total, rate } })
+          }
+          if (m.audio) {
+            // ffmpeg reports how far into the title it is; the speed is the source read so far
+            const started = Date.now()
+            await moveKeepingAudio(src, dest, m.audio, (fraction) => {
+              const bytes = fraction * sizes[i]
+              const seconds = (Date.now() - started) / 1000
+              copied(bytes, seconds > 1 ? bytes / seconds : null)
+            }, { keepSource: m.copy })
+          } else await moveFile(src, dest, (r) => copied(r.bytes, r.rate))
+          if (m.copy) copies.push(m)
+          else moved.add(m.rel)
+          done += sizes[i]
         }
-        if (m.audio) {
-          // ffmpeg reports how far into the title it is; the speed is the source read so far
-          const started = Date.now()
-          await moveKeepingAudio(src, dest, m.audio, (fraction) => {
-            const bytes = fraction * sizes[i]
-            const seconds = (Date.now() - started) / 1000
-            copied(bytes, seconds > 1 ? bytes / seconds : null)
-          })
-        } else await moveFile(src, dest, (r) => copied(r.bytes, r.rate))
-        done += sizes[i]
+      } catch (e) {
+        // A commentary whose title is still in staging goes too, so saving again doesn't find it already on the NAS
+        for (const c of copies) if (!moved.has(c.rel)) await fs.rm(path.join(p.root, c.dest), { force: true }).catch(() => {})
+        throw e
       }
       await removeEmptyDirs(p.folder)
       const leftovers = await fs.readdir(p.folder).catch(() => [] as string[])
