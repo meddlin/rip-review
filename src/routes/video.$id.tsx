@@ -35,6 +35,7 @@ import { isConfident, type DiscMatch } from '~/lib/discdb'
 import { clashingDests, destKey, type PlanFile } from '~/lib/plan'
 import { cn } from '~/lib/utils'
 import { VideoPlayer, darkButton } from '~/components/VideoPlayer'
+import { NasPanel } from '~/components/NasPanel'
 import { checkAudio, checkVideoTarget, discdbLookup, getVideoRip, previewVideoSave, rejectRip, saveVideo, tmdbEpisodes, tmdbSearch } from '~/server/fns'
 import { ExternalLink } from './__root'
 
@@ -967,6 +968,18 @@ function VideoReview() {
           </Table>
           {type === 'tv' && <p className="px-5 text-sm text-muted-foreground">Check the order against the episode list: disc order is usually, but not always, episode order.</p>}
         </Section>
+
+        {type === 'tv' && (
+          <NasPanel
+            show={target.data?.show ?? null}
+            loading={target.loading}
+            error={target.error}
+            season={season}
+            moves={plan?.moves ?? []}
+            tmdb={episodes.data ?? []}
+            folder={plan?.folder ?? null}
+          />
+        )}
 
         <Section step={5} title="Will be saved as" bodyClassName="flex flex-col gap-3">
           {preview.error && <ErrorText>{preview.error}</ErrorText>}

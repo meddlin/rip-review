@@ -5,6 +5,7 @@ import { createMiddleware, createServerFn } from '@tanstack/react-start'
 import { AUDIO_EXT, findDuplicates, folderName, formatSize, guessRoles, parseFolderName, parseMbid, type VideoRole } from '../lib/media'
 import { rankDiscs, type RipFile } from '../lib/discdb'
 import { planVideoSave, type PlannedMove, type VideoSaveInput } from '../lib/plan'
+import type { NasShow } from '../lib/nas'
 import type { ScanStatus } from '../lib/barcode'
 import type { TrackerInput } from '../lib/tracker'
 import { armJobs } from './arm'
@@ -16,7 +17,7 @@ import { isAuthed, login, logout, requireAuth } from './auth'
 import * as beets from './beets'
 import { config, publicConfig } from './config'
 import { recentSaves, recordSave, savesForLabel } from './history'
-import { inPlaceConflicts, libraryIndex, moveFile, moveKeepingAudio, mountProblems, nextEpisode, renameInLibrary, reorganizeInPlace, scanMovies, scanShows } from './library'
+import { inPlaceConflicts, libraryIndex, moveFile, moveKeepingAudio, mountProblems, nextEpisode, renameInLibrary, reorganizeInPlace, scanMovies, scanShows, showExtras } from './library'
 import { getRelease, searchReleases } from './musicbrainz'
 import { probe } from './probe'
 import { previewInfo } from './preview'
@@ -159,6 +160,7 @@ export const checkVideoTarget = createServerFn({ method: 'GET' }).middleware([au
         duplicates: dups.map((d) => ({ name: d.name, files: d.files })),
         history: savesForLabel(data.label),
         existingShowFolder: null,
+        show: null as NasShow | null,
         nextEpisode: 1,
       }
     }
@@ -168,6 +170,8 @@ export const checkVideoTarget = createServerFn({ method: 'GET' }).middleware([au
       duplicates: [],
       history: savesForLabel(data.label),
       existingShowFolder: show?.name ?? null,
+      // The show as it is on the NAS, for the review page's "Already on the NAS" panel
+      show: show ? ({ name: show.name, seasons: show.seasons.map(({ season, episodes }) => ({ season, episodes })), extras: await showExtras(show.name) } satisfies NasShow) : null,
       nextEpisode: nextEpisode(show, data.season),
       seasons: show?.seasons.map((s) => ({ season: s.season, episodes: s.episodes.map((e) => e.episode) })) ?? [],
     }
