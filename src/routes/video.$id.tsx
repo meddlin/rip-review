@@ -647,7 +647,7 @@ function VideoReview() {
                 <TableHead>Size</TableHead>
                 <TableHead>What is it?</TableHead>
                 {type === 'tv' && <TableHead>Episode</TableHead>}
-                <TableHead className="pr-5">Name</TableHead>
+                <TableHead className="w-full pr-5">Name</TableHead>
               </TableRow>
             </TableHeader>
             <TableBody>
@@ -777,7 +777,7 @@ function VideoReview() {
                             aria-label={`Name for ${r.rel}`}
                             onChange={(e) => setRow(r.rel, { name: e.target.value })}
                             placeholder={r.role === 'episode' ? episodeNames[epNo] || 'Episode name' : (r.rel.split('/').pop() ?? '').replace(/\.[^.]+$/, '')}
-                            className="h-8 min-w-44"
+                            className="h-8 w-full min-w-80"
                           />
                         )}
                       </TableCell>
