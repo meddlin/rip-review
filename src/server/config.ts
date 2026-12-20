@@ -40,6 +40,10 @@ export const config = {
   // redump.org's list of verified PlayStation 2 discs (a zip holding a .dat), for checking game rips
   redumpPs2Url: env('REDUMP_PS2_DAT_URL', 'http://redump.org/datfile/ps2/'),
 
+  // Optional Ollama server with an audio model: a second opinion on audio tracks that may be commentaries
+  ollamaUrl: env('OLLAMA_URL'),
+  ollamaAudioModel: env('OLLAMA_AUDIO_MODEL', 'gemma4:e2b'),
+
   appPassword: env('APP_PASSWORD'),
   sessionSecret: env('SESSION_SECRET'),
 }

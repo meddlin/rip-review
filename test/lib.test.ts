@@ -18,7 +18,7 @@ import {
   settleStatus,
   trackFit,
 } from '../src/lib/media'
-import { clashingDests, planVideoSave, type VideoSaveInput } from '../src/lib/plan'
+import { clashingDests, commentaryDest, planVideoSave, type VideoSaveInput } from '../src/lib/plan'
 
 describe('guessRoles', () => {
   it('flags play-all and extras on a TV disc', () => {
@@ -239,6 +239,23 @@ describe('planVideoSave: names and explicit episode numbers', () => {
       'Avatar The Last Airbender (2005)/featurettes/S01 (E09-E10) Ask the Creators Featurette.mkv',
     ])
   })
+  it("names an episode's commentary version after the episode, like a commentary track saved on its own", () => {
+    const p = planVideoSave({
+      type: 'tv', title: 'Avatar - The Last Airbender', year: '2005', tmdbId: null, includeTmdbId: false, season: 1,
+      files: [
+        { rel: 'title_t05.mkv', role: 'episode', episode: 17, name: 'The Northern Air Temple' },
+        { rel: 'title_t09.mkv', role: 'extra', name: 'The Northern Air Temple - Commentary', commentaryFor: 17 },
+        // its episode isn't on this disc: an ordinary bonus feature
+        { rel: 'title_t10.mkv', role: 'extra', name: 'The Waterbending Master - Commentary', commentaryFor: 18 },
+      ],
+    })
+    expect(p.errors).toEqual([])
+    expect(p.moves.map((m) => m.dest)).toEqual([
+      'Avatar - The Last Airbender (2005)/Season 01/Avatar - The Last Airbender - S01E17 - The Northern Air Temple.mkv',
+      'Avatar - The Last Airbender (2005)/extras/Avatar - The Last Airbender - S01E17 - The Northern Air Temple - Commentary.mkv',
+      'Avatar - The Last Airbender (2005)/extras/S01 (E17-E17) The Waterbending Master - Commentary.mkv',
+    ])
+  })
   it('refuses two titles with the same episode number', () => {
     const p = planVideoSave({
       type: 'tv', title: 'Show', year: '', tmdbId: null, includeTmdbId: false, season: 1,
@@ -441,6 +458,71 @@ describe('planVideoSave: audio tracks', () => {
     const p = planVideoSave(topGun([{ rel: 'a.mkv', role: 'main' }, { rel: 'b.mkv', role: 'ignore', audio: [] }]))
     expect(p.errors).toEqual([])
     expect(p.reject).toEqual(['b.mkv'])
+  })
+})
+
+describe('planVideoSave: commentaries saved on their own', () => {
+  const topGun = (files: VideoSaveInput['files']): VideoSaveInput => ({ type: 'movie', title: 'Top Gun', year: '1986', tmdbId: null, includeTmdbId: false, files })
+  const show = (files: VideoSaveInput['files']): VideoSaveInput => ({ type: 'tv', title: 'Avatar - The Last Airbender', year: '2005', tmdbId: null, includeTmdbId: false, season: 1, firstEpisode: 11, files })
+
+  it('copies the movie with just its commentary into extras/, and leaves the commentary out of the movie', () => {
+    const p = planVideoSave(topGun([{ rel: 'title_t00.mkv', role: 'main', audio: [0, 1, 2], commentary: [2] }]))
+    expect(p.errors).toEqual([])
+    expect(p.moves).toEqual([
+      { rel: 'title_t00.mkv', dest: 'Top Gun (1986)/Top Gun (1986).mkv', audio: [0, 1] },
+      { rel: 'title_t00.mkv', dest: 'Top Gun (1986)/extras/Top Gun (1986) - Commentary.mkv', audio: [2], copy: true },
+    ])
+  })
+  it('names an episode’s commentary after the episode, in the show’s extras folder', () => {
+    const p = planVideoSave({
+      ...show([{ rel: 'title_t00.mkv', role: 'episode', order: 0, audio: [0, 4], commentary: [4] }]),
+      episodeNames: { 11: 'The Waterbending Master' },
+    })
+    expect(p.moves.map((m) => m.dest)).toEqual([
+      'Avatar - The Last Airbender (2005)/Season 01/Avatar - The Last Airbender - S01E11 - The Waterbending Master.mkv',
+      'Avatar - The Last Airbender (2005)/extras/Avatar - The Last Airbender - S01E11 - The Waterbending Master - Commentary.mkv',
+    ])
+    expect(p.moves.map((m) => m.audio)).toEqual([[0], [4]])
+  })
+  it('puts a bonus feature’s commentary next to it, and numbers several', () => {
+    const p = planVideoSave(topGun([
+      { rel: 'a.mkv', role: 'main' },
+      { rel: 'b.mkv', role: 'extra', extraFolder: 'featurettes', name: 'Making Of', audio: [0, 1, 2], commentary: [2, 1] },
+    ]))
+    expect(p.errors).toEqual([])
+    expect(p.moves.slice(1)).toEqual([
+      { rel: 'b.mkv', dest: 'Top Gun (1986)/featurettes/Making Of.mkv', audio: [0] },
+      { rel: 'b.mkv', dest: 'Top Gun (1986)/featurettes/Making Of - Commentary 1.mkv', audio: [1], copy: true },
+      { rel: 'b.mkv', dest: 'Top Gun (1986)/featurettes/Making Of - Commentary 2.mkv', audio: [2], copy: true },
+    ])
+  })
+  it('keeps a second copy’s commentary apart from the first copy’s', () => {
+    const p = planVideoSave({ ...topGun([{ rel: 'a.mkv', role: 'main', audio: [0, 1], commentary: [1] }]), versionLabel: '4K' })
+    expect(p.moves[1].dest).toBe('Top Gun (1986)/extras/Top Gun (1986) - 4K - Commentary.mkv')
+  })
+  it('needs the title to keep a track of its own', () => {
+    const p = planVideoSave(topGun([{ rel: 'a.mkv', role: 'main', audio: [2], commentary: [2] }]))
+    expect(p.errors).toContain('Every audio track kept in a.mkv is a commentary: keep one of its other tracks, or make it a bonus feature.')
+    expect(planVideoSave(topGun([{ rel: 'a.mkv', role: 'main', audio: [0], commentary: [-1] }])).errors).toContain('Commentary track numbers in a.mkv must be whole numbers, 0 or more.')
+  })
+  it('marks a commentary that would land on another title’s name', () => {
+    const p = planVideoSave(topGun([
+      { rel: 'a.mkv', role: 'main', audio: [0, 1], commentary: [1] },
+      { rel: 'b.mkv', role: 'extra', name: 'Top Gun (1986) - Commentary' },
+    ]))
+    expect([...clashingDests(p.moves)]).toEqual(['top gun (1986)/extras/top gun (1986) - commentary.mkv'])
+  })
+  it('ignores commentaries on a title that is not saved', () => {
+    const p = planVideoSave(topGun([{ rel: 'a.mkv', role: 'main' }, { rel: 'b.mkv', role: 'ignore', commentary: [1] }]))
+    expect(p.moves).toHaveLength(1)
+  })
+})
+
+describe('commentaryDest', () => {
+  it('goes in extras/ beside a movie or season, or next to a bonus feature', () => {
+    expect(commentaryDest('Heat (1995)/Heat (1995).mkv', 'Heat (1995)')).toBe('Heat (1995)/extras/Heat (1995) - Commentary.mkv')
+    expect(commentaryDest('Show/Season 02/Show - S02E01.mp4', 'Show', 2)).toBe('Show/extras/Show - S02E01 - Commentary 2.mp4')
+    expect(commentaryDest('Show/behind the scenes/S01 (E01-E05) Gag Reel.mkv', 'Show')).toBe('Show/behind the scenes/S01 (E01-E05) Gag Reel - Commentary.mkv')
   })
 })
 

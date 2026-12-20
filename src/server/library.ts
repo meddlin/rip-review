@@ -1,7 +1,7 @@
 // What is already on the NAS, plus safe file operations there.
 import { promises as fs } from 'node:fs'
 import path from 'node:path'
-import { parseEpisode, parseFolderName, parseRsyncProgress, VIDEO_EXT, type LibraryEntry, type RsyncProgress } from '../lib/media'
+import { EXTRA_FOLDERS, parseEpisode, parseFolderName, parseRsyncProgress, VIDEO_EXT, type LibraryEntry, type RsyncProgress } from '../lib/media'
 import type { VideoPlan } from '../lib/plan'
 import type { LibraryIndex } from '../lib/tracker'
 import { config } from './config'
@@ -47,6 +47,23 @@ export async function scanShows(): Promise<ShowEntry[]> {
       seasons.push({ season: Number(m[1]), folder: s, episodes: episodes.sort((a, b) => a.episode - b.episode) })
     }
     out.push({ name, ...parseFolderName(name), seasons: seasons.sort((a, b) => a.season - b.season) })
+  }
+  return out
+}
+
+/** A show's bonus features on the NAS: the videos in its own extras folders (extras/, featurettes/…). */
+export async function showExtras(name: string): Promise<{ folder: string; files: string[] }[]> {
+  const root = path.join(config.tvDir, name)
+  assertInside(config.tvDir, root)
+  const wanted = new Set<string>(EXTRA_FOLDERS)
+  const out: { folder: string; files: string[] }[] = []
+  for (const folder of await dirs(root)) {
+    if (!wanted.has(folder.toLowerCase())) continue
+    let files: string[] = []
+    try {
+      files = (await fs.readdir(path.join(root, folder))).filter((f) => VIDEO_EXT.has(path.extname(f).toLowerCase())).sort(naturalCompare)
+    } catch {}
+    if (files.length) out.push({ folder, files })
   }
   return out
 }
@@ -159,8 +176,9 @@ export async function moveFile(src: string, dest: string, onProgress: (p: RsyncP
  * Like moveFile, but the copy keeps only audio tracks `audio` (0-based). With dest = src the file is rewritten
  * in place (a title already in the library). ffmpeg writes a hidden file next to dest that only takes dest's
  * name once it's complete, so a failed copy never leaves a half-written title behind. Reports 0-1.
+ * With keepSource, src stays where it is (a commentary saved on its own before the title itself is moved).
  */
-export async function moveKeepingAudio(src: string, dest: string, audio: number[], onProgress: (fraction: number) => void) {
+export async function moveKeepingAudio(src: string, dest: string, audio: number[], onProgress: (fraction: number) => void, { keepSource = false } = {}) {
   const inPlace = path.resolve(src) === path.resolve(dest)
   const tmp = path.join(path.dirname(dest), `.rip-review-${Date.now()}-${path.basename(dest)}`)
   try {
@@ -173,7 +191,7 @@ export async function moveKeepingAudio(src: string, dest: string, audio: number[
     if (isStale(e)) throw new Error(staleMessage(shareOf(dest)))
     throw e
   }
-  if (!inPlace) await fs.rm(src)
+  if (!inPlace && !keepSource) await fs.rm(src)
 }
 
 /** Rename inside one library root (movies or tv), refusing to leave it or overwrite. */

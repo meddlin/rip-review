@@ -38,6 +38,9 @@ export const Route = createRootRoute({
   shellComponent: RootDocument,
 })
 
+/** The page column, shared by the header and the page so they line up. Wide enough to use a desktop monitor. */
+const container = 'mx-auto w-full max-w-[96rem] px-4 sm:px-6 lg:px-8'
+
 const navLink =
   'inline-flex shrink-0 items-center gap-2 rounded-lg px-3 py-1.5 text-sm font-medium text-muted-foreground transition-colors hover:bg-muted hover:text-foreground data-[status=active]:bg-accent data-[status=active]:text-accent-foreground [&_svg]:size-4'
 
@@ -54,7 +57,7 @@ function RootLayout() {
   return (
     <TooltipProvider delayDuration={300}>
       <header className="sticky top-0 z-30 border-b bg-card/80 pt-[env(safe-area-inset-top)] backdrop-blur-lg supports-[backdrop-filter]:bg-card/70">
-        <div className="mx-auto flex max-w-7xl items-center gap-2 px-4 py-2.5 sm:gap-4 sm:px-6">
+        <div className={cn(container, 'flex items-center gap-2 py-2.5 sm:gap-4')}>
           <Link to="/" className="flex shrink-0 items-center gap-2.5 rounded-lg pr-1 font-semibold tracking-tight">
             <img src="/icon.svg" alt="" className="size-8 rounded-lg shadow-sm" />
             <span className="hidden md:inline">rip-review</span>
@@ -104,7 +107,7 @@ function RootLayout() {
           </div>
         </div>
       </header>
-      <main className="mx-auto max-w-7xl px-4 pt-6 pb-28 sm:px-6 sm:pt-8">
+      <main className={cn(container, 'pt-6 pb-28 sm:pt-8 lg:pt-10')}>
         <Outlet />
       </main>
       <TaskPanel />

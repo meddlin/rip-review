@@ -35,7 +35,8 @@ import { isConfident, type DiscMatch } from '~/lib/discdb'
 import { clashingDests, destKey, type PlanFile } from '~/lib/plan'
 import { cn } from '~/lib/utils'
 import { VideoPlayer, darkButton } from '~/components/VideoPlayer'
-import { checkVideoTarget, discdbLookup, getVideoRip, previewVideoSave, rejectRip, saveVideo, tmdbEpisodes, tmdbSearch } from '~/server/fns'
+import { NasPanel } from '~/components/NasPanel'
+import { checkAudio, checkVideoTarget, discdbLookup, getVideoRip, previewVideoSave, rejectRip, saveVideo, tmdbEpisodes, tmdbSearch } from '~/server/fns'
 import { ExternalLink } from './__root'
 
 export const Route = createFileRoute('/video/$id')({
@@ -51,16 +52,41 @@ export const Route = createFileRoute('/video/$id')({
 type Row = PlanFile & { size: number; modified: number; length: number | null; name: string; note?: string }
 type Tmdb = Awaited<ReturnType<typeof tmdbSearch>>[number]
 type Track = { index: number; label: string }
+type AudioCheck = Awaited<ReturnType<typeof checkAudio>>
+type TrackChoice = 'keep' | 'commentary' | 'drop'
 
 /** Roles whose file is saved, so its audio tracks can be chosen. */
 const SAVED_ROLES: VideoRole[] = ['main', 'extra', 'episode']
 
 /** "Audio: all 12 tracks" / "Audio: only track 12" / "Audio: 3 of 12 tracks" for the row's button. */
-function audioSummary(audio: number[] | undefined, count: number | null) {
-  if (!audio) return count === null ? 'Audio: all tracks' : count === 1 ? 'Audio: 1 track' : `Audio: all ${count} tracks`
-  if (audio.length === 0) return 'Audio: none'
-  if (audio.length === 1) return `Audio: only track ${audio[0] + 1}`
-  return `Audio: ${audio.length}${count === null ? '' : ` of ${count}`} tracks`
+function audioSummary(audio: number[] | undefined, count: number | null, commentary: number[] = []) {
+  const kept = audio ?? (count === null ? undefined : Array.from({ length: count }, (_, i) => i))
+  const own = kept?.filter((t) => !commentary.includes(t))
+  const extra = commentary.length ? ` + ${commentary.length === 1 ? 'commentary' : `${commentary.length} commentaries`}` : ''
+  if (!own) return 'Audio: all tracks'
+  if (own.length === count) return (count === 1 ? 'Audio: 1 track' : `Audio: all ${count} tracks`) + extra
+  if (own.length === 0) return 'Audio: none' + extra
+  if (own.length === 1) return `Audio: only track ${own[0] + 1}` + extra
+  return `Audio: ${own.length}${count === null ? '' : ` of ${count}`} tracks` + extra
+}
+
+/** What the audio check made of one track, for its line in the audio list. */
+function verdictText(t: AudioCheck['tracks'][number]) {
+  if (t.model) return t.model.commentary ? 'commentary (audio model)' : 'not a commentary (audio model)'
+  switch (t.verdict) {
+    case 'main':
+      return ''
+    case 'same':
+      return `same as audio ${(t.against ?? 0) + 1}`
+    case 'commentary':
+      return 'commentary'
+    case 'dub':
+      return 'dub'
+    case 'unrelated':
+      return 'different soundtrack'
+    default:
+      return 'not sure'
+  }
 }
 
 const ROLE_OPTIONS: Record<'movie' | 'tv', { value: VideoRole; label: string }[]> = {
@@ -190,6 +216,35 @@ function VideoReview() {
   const [watch, setWatch] = useState<{ rel: string; start: number; audio?: number } | null>(null)
   const [audioFor, setAudioFor] = useState<string | null>(null) // the title whose audio tracks are listed
   const [tracks, setTracks] = useState<Record<string, Track[] | 'error'>>({})
+  const [checks, setChecks] = useState<Record<string, AudioCheck | 'error'>>({})
+  const [checking, setChecking] = useState<string | null>(null)
+
+  // Listen for commentaries in each title that would be saved, one at a time (a few seconds each)
+  useEffect(() => {
+    if (checking) return
+    const next = rows.find((r) => SAVED_ROLES.includes(r.role) && !(r.rel in checks))
+    if (!next) return
+    setChecking(next.rel)
+    checkAudio({ data: { id: rip.id, rel: next.rel } })
+      .then(
+        (c) => setChecks((m) => ({ ...m, [next.rel]: c })),
+        () => setChecks((m) => ({ ...m, [next.rel]: 'error' })),
+      )
+      .finally(() => setChecking(null))
+  }, [rows, checks, checking, rip.id])
+  const checkOf = (rel: string) => {
+    const c = checks[rel]
+    return c && c !== 'error' ? c : null
+  }
+  /** A title's commentary tracks that are saved on their own: the ones found, until the tracks are chosen by hand. */
+  const commentaryOf = (r: Row): number[] => {
+    if (r.commentary) return r.commentary
+    const c = checkOf(r.rel)
+    // A title already in the library is rewritten in place, with no new files beside it. Tracks chosen by hand
+    // (e.g. a commentary copy of the movie kept with only its commentary) are left as they were chosen.
+    if (fromLibrary || r.audio || !c || c.tracks.length < 2) return []
+    return c.tracks.filter((t) => t.commentary).map((t) => t.track)
+  }
 
   // A title's audio tracks, read when its list is first opened
   const loadTracks = (rel: string) => {
@@ -241,7 +296,7 @@ function VideoReview() {
   const disc = useAsync(() => {
     const k = JSON.parse(discKey)
     if (!k.title) return Promise.resolve({ matches: [] as DiscMatch[] })
-    return discdbLookup({ data: { ...k, files: rip.files.map((f) => ({ rel: f.rel, length: f.length })) } })
+    return discdbLookup({ data: { ...k, files: rip.files.map((f) => ({ rel: f.rel, length: f.length, audio: f.audio })) } })
   }, discKey)
   const matches = disc.data?.matches ?? []
 
@@ -254,7 +309,7 @@ function VideoReview() {
       base.map((r) => {
         const s = by.get(r.rel)
         if (!s) return { ...r, note: 'Not found on this disc in TheDiscDB.' }
-        return { ...r, role: s.role, extraFolder: s.extraFolder ?? r.extraFolder, name: s.role === 'main' ? '' : (s.name ?? ''), episode: s.episode, note: s.note }
+        return { ...r, role: s.role, extraFolder: s.extraFolder ?? r.extraFolder, name: s.role === 'main' ? '' : (s.name ?? ''), episode: s.episode, audio: s.audio, commentaryFor: s.commentaryFor, note: s.note }
       }),
     )
     if (m.season !== null) setSeason(m.season)
@@ -289,7 +344,11 @@ function VideoReview() {
     season,
     firstEpisode: first,
     episodeNames,
-    files: rows.map(({ rel, role, extraFolder, order, name, episode, audio }) => ({ rel, role, extraFolder, order, name, episode, audio })),
+    files: rows.map((r) => {
+      const { rel, role, extraFolder, order, name, episode, audio, commentaryFor } = r
+      const commentary = commentaryOf(r)
+      return { rel, role, extraFolder, order, name, episode, audio, commentaryFor, ...(commentary.length && { commentary }) }
+    }),
   }
   const previewKey = useDebounced(JSON.stringify(input), 300)
   const preview = useAsync(() => previewVideoSave({ data: JSON.parse(previewKey) }), previewKey)
@@ -307,11 +366,18 @@ function VideoReview() {
       }
       return next
     })
-  /** Tick or untick one audio track; every track ticked is the same as keeping the file as it is. */
-  const setTrack = (r: Row, index: number, keep: boolean, count: number) => {
-    const current = r.audio ?? Array.from({ length: count }, (_, i) => i)
-    const next = keep ? [...new Set([...current, index])].sort((a, b) => a - b) : current.filter((i) => i !== index)
-    setRow(r.rel, { audio: next.length === count ? undefined : next })
+  /** Where one audio track goes: kept in the title, saved on its own as a commentary, or left out. */
+  const trackChoice = (r: Row, index: number): TrackChoice =>
+    commentaryOf(r).includes(index) ? 'commentary' : !r.audio || r.audio.includes(index) ? 'keep' : 'drop'
+  /** Choose where one track goes; from then on the title's commentaries are the ones chosen here. */
+  const setTrack = (r: Row, index: number, choice: TrackChoice, count: number) => {
+    const all = Array.from({ length: count }, (_, i) => i)
+    const commentary = commentaryOf(r).filter((i) => i !== index)
+    const kept = (r.audio ?? all).filter((i) => i !== index && !commentary.includes(i))
+    if (choice === 'keep') kept.push(index)
+    if (choice === 'commentary') commentary.push(index)
+    const audio = [...kept, ...commentary].sort((a, b) => a - b) // the plan leaves the commentaries out of the title itself
+    setRow(r.rel, { audio: audio.length === count ? undefined : audio, commentary: commentary.sort((a, b) => a - b) })
   }
   const move = (rel: string, dir: -1 | 1) => {
     const idx = episodeRows.findIndex((r) => r.rel === rel)
@@ -534,7 +600,7 @@ function VideoReview() {
                     Search
                   </Button>
                 </form>
-                <div className="-mx-1 flex max-h-[520px] flex-col gap-2 overflow-auto px-1 py-1">
+                <div className="-mx-1 flex max-h-[34rem] flex-col gap-2 overflow-auto px-1 py-1">
                   {results?.length === 0 && <p className="py-4 text-center text-sm text-muted-foreground">No results.</p>}
                   {results === null && <p className="py-4 text-center text-sm text-muted-foreground">Search to find the movie or show and fill in its title, year and TMDb id.</p>}
                   {results?.map((r) => {
@@ -556,9 +622,9 @@ function VideoReview() {
                         }}
                       >
                         {r.poster ? (
-                          <img className="h-[72px] w-12 shrink-0 rounded-md bg-muted object-cover" src={r.poster} alt="" loading="lazy" />
+                          <img className="h-18 w-12 shrink-0 rounded-md bg-muted object-cover" src={r.poster} alt="" loading="lazy" />
                         ) : (
-                          <div className="flex h-[72px] w-12 shrink-0 items-center justify-center rounded-md bg-muted text-muted-foreground">
+                          <div className="flex h-18 w-12 shrink-0 items-center justify-center rounded-md bg-muted text-muted-foreground">
                             <Film className="size-5" />
                           </div>
                         )}
@@ -657,6 +723,10 @@ function VideoReview() {
                 const saved = SAVED_ROLES.includes(r.role)
                 const list = tracks[r.rel]
                 const open = audioFor === r.rel && saved
+                const check = checkOf(r.rel)
+                const commentary = commentaryOf(r)
+                const trackCount = Array.isArray(list) ? list.length : (check?.tracks.length ?? null)
+                const onlyTrackIsCommentary = check?.tracks.length === 1 && check.tracks[0].commentary
                 const unwanted = !saved
                 return (
                   <Fragment key={r.rel}>
@@ -671,12 +741,12 @@ function VideoReview() {
                               className="cursor-zoom-in overflow-hidden rounded-md leading-none ring-primary ring-offset-2 ring-offset-card transition-all hover:ring-2 focus-visible:ring-2 focus-visible:outline-none"
                               onClick={() => setZoom({ rel: r.rel, frame: i })}
                             >
-                              <img className="h-[54px] w-24 bg-black object-cover" loading="lazy" alt={`${r.rel}, frame ${i + 1}`} src={thumbUrl(rip.id, r, p)} />
+                              <img className="aspect-video w-24 bg-black object-cover xl:w-32" loading="lazy" alt={`${r.rel}, frame ${i + 1}`} src={thumbUrl(rip.id, r, p)} />
                             </button>
                           ))}
                           <button
                             type="button"
-                            className="flex h-[54px] w-10 shrink-0 items-center justify-center rounded-md bg-muted text-foreground transition-colors hover:bg-primary hover:text-primary-foreground focus-visible:bg-primary focus-visible:text-primary-foreground focus-visible:outline-none"
+                            className="flex w-10 shrink-0 items-center justify-center rounded-md bg-muted text-foreground transition-colors hover:bg-primary hover:text-primary-foreground focus-visible:bg-primary focus-visible:text-primary-foreground focus-visible:outline-none"
                             title="Watch this title"
                             aria-label={`Watch ${r.rel}`}
                             onClick={() => setWatch({ rel: r.rel, start: 0 })}
@@ -733,9 +803,28 @@ function VideoReview() {
                               onClick={() => toggleAudioList(r.rel)}
                             >
                               <AudioLines />
-                              {audioSummary(r.audio, Array.isArray(list) ? list.length : null)}
+                              {audioSummary(r.audio, trackCount, commentary)}
                               <ChevronDown className={cn('transition-transform', audioFor === r.rel && 'rotate-180')} />
                             </Button>
+                          )}
+                          {saved && checking === r.rel && (
+                            <span className="flex items-center gap-1.5 text-xs text-muted-foreground">
+                              <Spinner className="size-3" />
+                              Listening for commentaries…
+                            </span>
+                          )}
+                          {saved && commentary.length > 0 && (
+                            <span className="flex max-w-64 items-start gap-1 text-xs text-accent-foreground">
+                              <Headphones className="mt-0.5 size-3 shrink-0" aria-hidden />
+                              {commentary.length === 1 ? `Audio ${commentary[0] + 1} is a commentary` : `Audio ${commentary.map((t) => t + 1).join(', ')} are commentaries`}: saved as{' '}
+                              {commentary.length === 1 ? 'its own bonus feature' : 'bonus features of their own'}.
+                            </span>
+                          )}
+                          {saved && onlyTrackIsCommentary && (
+                            <span className="flex max-w-64 items-start gap-1 text-xs text-accent-foreground">
+                              <Headphones className="mt-0.5 size-3 shrink-0" aria-hidden />
+                              This title sounds like a commentary{r.role === 'extra' ? '' : ': save it as a bonus feature'}.
+                            </span>
                           )}
                         </div>
                       </TableCell>
@@ -775,7 +864,7 @@ function VideoReview() {
                           <Input
                             value={r.name}
                             aria-label={`Name for ${r.rel}`}
-                            onChange={(e) => setRow(r.rel, { name: e.target.value })}
+                            onChange={(e) => setRow(r.rel, { name: e.target.value, commentaryFor: undefined })} // a typed name is used as it is
                             placeholder={r.role === 'episode' ? episodeNames[epNo] || 'Episode name' : (r.rel.split('/').pop() ?? '').replace(/\.[^.]+$/, '')}
                             className="h-8 w-full min-w-80"
                           />
@@ -790,7 +879,7 @@ function VideoReview() {
                               <AudioLines className="size-4 text-primary" aria-hidden />
                               <strong className="min-w-0 text-sm break-all">Audio tracks to keep in {r.rel}</strong>
                               <span className="flex-1" />
-                              <Button type="button" size="sm" variant="outline" disabled={!r.audio} onClick={() => setRow(r.rel, { audio: undefined })}>
+                              <Button type="button" size="sm" variant="outline" disabled={!r.audio && commentary.length === 0} onClick={() => setRow(r.rel, { audio: undefined, commentary: [] })}>
                                 Keep all
                               </Button>
                               <Button type="button" size="sm" onClick={() => setAudioFor(null)}>
@@ -816,34 +905,55 @@ function VideoReview() {
                             {Array.isArray(list) && list.length > 0 && (
                               <ul className="divide-y rounded-md border">
                                 {list.map((t) => {
-                                  const kept = !r.audio || r.audio.includes(t.index)
+                                  const choice = trackChoice(r, t.index)
+                                  const found = check?.tracks.find((c) => c.track === t.index)
+                                  const verdict = found ? verdictText(found) : ''
                                   return (
-                                    <li key={t.index} className={cn('flex flex-wrap items-center gap-2 px-3 py-2 transition-colors', kept ? 'bg-card' : 'bg-muted/50 text-muted-foreground')}>
-                                      <CheckField className="min-w-0 flex-1" checked={kept} onChange={(e) => setTrack(r, t.index, e.target.checked, list.length)}>
+                                    <li key={t.index} className={cn('flex flex-wrap items-center gap-2 px-3 py-2 transition-colors', choice === 'drop' ? 'bg-muted/50 text-muted-foreground' : 'bg-card')}>
+                                      <span className="min-w-0 flex-1 text-sm">
                                         <span className="font-medium">Audio {t.index + 1}:</span> {t.label}
-                                      </CheckField>
+                                        {verdict && (
+                                          <Badge variant={found?.commentary ? 'secondary' : 'outline'} className="ml-2 align-middle font-normal" title={found?.model?.evidence || undefined}>
+                                            {verdict}
+                                          </Badge>
+                                        )}
+                                      </span>
                                       <Button type="button" size="xs" variant="ghost" title="Play this title with this audio track" onClick={() => setWatch({ rel: r.rel, start: 0, audio: t.index })}>
                                         <Headphones />
                                         Listen
                                       </Button>
                                       {list.length > 1 && (
-                                        <Button
-                                          type="button"
-                                          size="xs"
-                                          variant="outline"
-                                          disabled={r.audio?.length === 1 && r.audio[0] === t.index}
-                                          onClick={() => setRow(r.rel, { audio: [t.index] })}
-                                        >
-                                          Only this one
-                                        </Button>
+                                        <>
+                                          <NativeSelect
+                                            size="sm"
+                                            aria-label={`What to do with audio ${t.index + 1} of ${r.rel}`}
+                                            value={choice}
+                                            onChange={(e) => setTrack(r, t.index, e.target.value as TrackChoice, list.length)}
+                                          >
+                                            <NativeSelectOption value="keep">Keep in this file</NativeSelectOption>
+                                            {!fromLibrary && <NativeSelectOption value="commentary">Save on its own (commentary)</NativeSelectOption>}
+                                            <NativeSelectOption value="drop">Leave out</NativeSelectOption>
+                                          </NativeSelect>
+                                          <Button
+                                            type="button"
+                                            size="xs"
+                                            variant="outline"
+                                            disabled={r.audio?.length === 1 && r.audio[0] === t.index && commentary.length === 0}
+                                            onClick={() => setRow(r.rel, { audio: [t.index], commentary: [] })}
+                                          >
+                                            Only this one
+                                          </Button>
+                                        </>
                                       )}
                                     </li>
                                   )
                                 })}
                               </ul>
                             )}
+                            {check?.modelError && <p className="text-xs text-warning">{check.modelError}</p>}
                             <p className="text-xs text-muted-foreground">
-                              The saved file keeps the video, subtitles and chapters with only the ticked audio tracks, and the first ticked one plays by default.
+                              The saved file keeps the video, subtitles and chapters with only the tracks kept in it, and the first one plays by default.
+                              {!fromLibrary && ' A commentary saved on its own is a copy of the title with only that track, in its bonus-feature folder.'}{' '}
                               Nothing is re-encoded, so it takes about as long as copying the file.
                               {fromLibrary && ' The file on the NAS is rewritten: the other tracks are removed from it.'}
                             </p>
@@ -858,6 +968,18 @@ function VideoReview() {
           </Table>
           {type === 'tv' && <p className="px-5 text-sm text-muted-foreground">Check the order against the episode list: disc order is usually, but not always, episode order.</p>}
         </Section>
+
+        {type === 'tv' && (
+          <NasPanel
+            show={target.data?.show ?? null}
+            loading={target.loading}
+            error={target.error}
+            season={season}
+            moves={plan?.moves ?? []}
+            tmdb={episodes.data ?? []}
+            folder={plan?.folder ?? null}
+          />
+        )}
 
         <Section step={5} title="Will be saved as" bodyClassName="flex flex-col gap-3">
           {preview.error && <ErrorText>{preview.error}</ErrorText>}
@@ -888,7 +1010,7 @@ function VideoReview() {
                     const problem = clash ? 'same name as another title' : onNas ? 'already on the NAS' : null
                     return (
                       <div
-                        key={m.rel}
+                        key={m.dest}
                         data-problem={problem ?? undefined}
                         className={cn('-mx-1.5 flex flex-wrap items-baseline gap-x-2 rounded px-1.5', problem && 'bg-destructive/15')}
                       >
@@ -899,7 +1021,7 @@ function VideoReview() {
                         </span>
                         {m.audio && (
                           <span className="text-xs text-accent-foreground">
-                            (audio {m.audio.length === 1 ? 'track' : 'tracks'} {m.audio.map((a) => a + 1).join(', ')} only)
+                            ({m.copy ? 'commentary: ' : ''}audio {m.audio.length === 1 ? 'track' : 'tracks'} {m.audio.map((a) => a + 1).join(', ')} only)
                           </span>
                         )}
                         {problem && (

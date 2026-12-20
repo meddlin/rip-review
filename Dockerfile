@@ -31,4 +31,5 @@ COPY --from=build /app/.output ./.output
 EXPOSE 3000
 # Run as the arm user (UID/GID set in compose), so files on the NAS belong to arm
 # Create the beets library folder (beets/config.yaml keeps the library there) on first start
+# nosemgrep: dockerfile.security.missing-user -- the user is set in compose, not here
 CMD ["sh", "-c", "mkdir -p \"$HOME/.config/beets\" && exec node .output/server/index.mjs"]

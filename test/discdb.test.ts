@@ -3,11 +3,14 @@ import { describe, expect, it } from 'vitest'
 import {
   alignTitles,
   cleanEpisodeName,
+  commentaryVariant,
   extraFolderFor,
+  extraTracks,
   isConfident,
   parseDuration,
   rankDiscs,
   suggestFromDisc,
+  type AudioTrack,
   type DdbDisc,
   type DdbItem,
   type DdbMedia,
@@ -108,6 +111,63 @@ describe('Avatar: The Last Airbender, Book One Disc Two', () => {
   it('sets aside "Play All" and names the bonus features', () => {
     expect(by['extras/title_t08.mkv'].role).toBe('playall')
     expect(by['extras/title_t17.mkv']).toMatchObject({ role: 'extra', extraFolder: 'featurettes', name: 'Ask the Creators Featurette' })
+  })
+})
+
+// The audio tracks ffprobe reported for the real rip of this disc
+const eng = (codec: string): AudioTrack => ({ language: 'eng', codec, channels: 2, title: null })
+const REGULAR: AudioTrack[] = [eng('DTS-HD MA'), eng('dts'), { ...eng('ac3'), language: 'spa' }, { ...eng('ac3'), language: 'fre' }]
+const COMMENTARY: AudioTrack[] = [eng('ac3')]
+const BOTH: AudioTrack[] = [...REGULAR, ...COMMENTARY]
+
+describe('Avatar: The Last Airbender, Book One Disc Three (commentary versions)', () => {
+  // t00–t03: regular + commentary audio, t04: Play All, t05–t08: regular, t09–t12: commentary only
+  const plain = simulateArm(avatar[0], 'The Complete Series', 'Book One: Water Disc Three')
+  const withAudio = plain.map((f) => {
+    const i = Number(f.rel.match(/_t(\d+)/)![1])
+    return { ...f, audio: i <= 3 ? BOTH : i === 4 || (i >= 5 && i <= 8) ? REGULAR : i <= 12 ? COMMENTARY : REGULAR }
+  })
+  const suggest = (files: RipFile[]) => {
+    const best = rankDiscs(files, avatar, 'tv')[0]
+    return { best, by: Object.fromEntries(best.suggestions.map((s) => [s.rel, s])) }
+  }
+
+  for (const [label, files] of [['without audio track details', plain], ['with audio track details', withAudio]] as const) {
+    describe(label, () => {
+      const { best, by } = suggest(files)
+      it('picks disc three', () => {
+        expect(best.disc).toBe('Book One: Water Disc Three')
+        expect(isConfident(best)).toBe(true)
+      })
+      it('keeps the regular-audio copies as episodes 17–20, with all their audio', () => {
+        for (const [i, ep, name] of [[5, 17, 'The Northern Air Temple'], [6, 18, 'The Waterbending Master'], [7, 19, 'The Siege of the North Part 1'], [8, 20, 'The Siege of the North Part 2']] as const) {
+          expect(by[`extras/title_t0${i}.mkv`]).toMatchObject({ role: 'episode', episode: ep, name })
+          expect(by[`extras/title_t0${i}.mkv`].audio).toBeUndefined()
+        }
+      })
+      it('saves the commentary-only copies as bonus features', () => {
+        expect(by['extras/title_t09.mkv']).toMatchObject({ role: 'extra', extraFolder: 'extras', name: 'The Northern Air Temple - Commentary', commentaryFor: 17 })
+        expect(by['extras/title_t12.mkv']).toMatchObject({ role: 'extra', name: 'The Siege of the North Part 2 - Commentary' })
+        expect(by['extras/title_t09.mkv'].note).toContain('commentary for E17')
+      })
+      it('sets aside the copies with both soundtracks, and Play All', () => {
+        for (const i of [0, 1, 2, 3]) {
+          expect(by[`extras/title_t0${i}.mkv`].role).toBe('ignore')
+          expect(by[`extras/title_t0${i}.mkv`].note).toContain('saved separately')
+        }
+        expect(by['extras/title_t04.mkv'].role).toBe('playall')
+      })
+      it('leaves a bonus feature with "Commentary" in its name alone', () => {
+        expect(by['extras/title_t14.mkv']).toMatchObject({ role: 'extra', name: 'Avatar Pilot Episode with Commentary' })
+      })
+    })
+  }
+
+  it('never keeps the commentary-only copy as the episode, even when it is longer', () => {
+    const files = withAudio.map((f) => (/_t09\./.test(f.rel) ? { ...f, length: (f.length as number) + 2 } : f))
+    const { by } = suggest(files)
+    expect(by['extras/title_t05.mkv'].role).toBe('episode')
+    expect(by['extras/title_t09.mkv'].role).toBe('extra')
   })
 })
 
@@ -269,5 +329,80 @@ describe('isConfident', () => {
     expect(isConfident(match(2, 4))).toBe(true)
     expect(isConfident(match(2, 5))).toBe(false)
     expect(isConfident(match(0, 0))).toBe(false)
+  })
+})
+
+describe('commentary versions of an episode', () => {
+  const ep = (index: number, duration: string, name: string, episode = 1): DdbTitle =>
+    title(index, duration, { title: name, type: 'Episode', season: 1, episode })
+  const run = (titles: DdbTitle[], audio: (AudioTrack[] | undefined)[]) => {
+    const files: RipFile[] = titles.map((t, i) => ({ rel: `title_t0${i}.mkv`, length: parseDuration(t.duration), audio: audio[i] }))
+    return suggestFromDisc(files, disc(titles), 'tv').suggestions
+  }
+
+  it('without a commentary-only copy, saves the commentary track of the combined copy as the bonus feature', () => {
+    const [regular, both] = run([ep(0, '22:00', 'Pilot'), ep(1, '22:00', 'Pilot - With Commentary and Regular Audio')], [REGULAR, BOTH])
+    expect(regular).toMatchObject({ role: 'episode', name: 'Pilot' })
+    expect(both).toMatchObject({ role: 'extra', name: 'Pilot - Commentary', audio: [4] })
+  })
+  it('without a regular-only copy, keeps the combined copy as the episode minus the commentary track', () => {
+    const [both, only] = run([ep(0, '22:00', 'Pilot - With Commentary and Regular Audio'), ep(1, '22:00', 'Pilot - With Commentary')], [BOTH, COMMENTARY])
+    expect(both).toMatchObject({ role: 'episode', name: 'Pilot', audio: [0, 1, 2, 3] })
+    expect(only).toMatchObject({ role: 'extra', name: 'Pilot - Commentary' })
+  })
+  it('goes by the audio tracks when the name does not say a copy also has the regular soundtrack', () => {
+    const [regular, both, only] = run(
+      [ep(0, '22:00', 'Pilot'), ep(1, '22:00', 'Pilot - With Commentary'), ep(2, '22:00', 'Pilot - With Commentary')],
+      [REGULAR, BOTH, COMMENTARY],
+    )
+    expect(regular.role).toBe('episode')
+    expect(both.role).toBe('ignore')
+    expect(only).toMatchObject({ role: 'extra', name: 'Pilot - Commentary' })
+  })
+  it('keeps all the audio of a combined bonus feature when its commentary track cannot be told apart', () => {
+    const [, both] = run([ep(0, '22:00', 'Pilot'), ep(1, '22:00', 'Pilot - With Commentary and Regular Audio')], [undefined, undefined])
+    expect(both).toMatchObject({ role: 'extra', name: 'Pilot - Commentary' })
+    expect(both.audio).toBeUndefined()
+    expect(both.note).toContain('could not be told apart')
+  })
+  it('saves a lone commentary copy as a bonus feature and says the regular version is missing', () => {
+    const [only] = run([ep(0, '22:00', 'Pilot - With Commentary')], [COMMENTARY])
+    expect(only).toMatchObject({ role: 'extra', name: 'Pilot - Commentary' })
+    expect(only.note).toContain('no copy of E1 with the regular soundtrack')
+  })
+  it('still keeps the longest of intro versions, and files their commentary separately', () => {
+    const [noIntro, withIntro, comm] = run(
+      [ep(0, '21:30', 'Pilot - No Intro'), ep(1, '22:20', 'Pilot - With Intro'), ep(2, '22:20', 'Pilot - With Commentary')],
+      [REGULAR, REGULAR, COMMENTARY],
+    )
+    expect(noIntro.role).toBe('ignore')
+    expect(withIntro).toMatchObject({ role: 'episode', name: 'Pilot' })
+    expect(comm).toMatchObject({ role: 'extra', name: 'Pilot - Commentary' })
+  })
+})
+
+describe('commentary helpers', () => {
+  it('drops commentary suffixes from episode names', () => {
+    expect(cleanEpisodeName('The Storm - With Commentary')).toBe('The Storm')
+    expect(cleanEpisodeName(' The Storm - With Commentary and Regular Audio Tracks')).toBe('The Storm')
+    expect(cleanEpisodeName('The Storm (Audio Commentary)')).toBe('The Storm')
+    expect(cleanEpisodeName('Avatar Pilot Episode with Commentary')).toBe('Avatar Pilot Episode with Commentary')
+  })
+  it('tells commentary versions from regular ones by name', () => {
+    expect(commentaryVariant('The Storm')).toEqual({ commentary: false, regularToo: false })
+    expect(commentaryVariant('The Storm - With Commentary')).toEqual({ commentary: true, regularToo: false })
+    expect(commentaryVariant('The Storm - With Commentary and Regular Audio Tracks')).toEqual({ commentary: true, regularToo: true })
+  })
+  it('finds the tracks one copy has beyond another', () => {
+    expect(extraTracks(BOTH, REGULAR)).toEqual([4])
+    expect(extraTracks(BOTH, COMMENTARY)).toEqual([0, 1, 2, 3])
+    expect(extraTracks(REGULAR, REGULAR)).toBeNull()
+    expect(extraTracks(REGULAR, COMMENTARY)).toBeNull()
+  })
+  it('matches a commentary track from the end when the regular soundtrack has a track like it', () => {
+    const regular = [eng('DTS-HD MA'), eng('ac3')]
+    const both = [...regular, eng('ac3')]
+    expect(extraTracks(both, [eng('ac3')])).toEqual([0, 2])
+    expect(extraTracks(both, [eng('ac3')], true)).toEqual([0, 1])
   })
 })

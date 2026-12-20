@@ -11,7 +11,9 @@ Web app for reviewing rips from [ARM](https://github.com/automatic-ripping-machi
 - **Update the VM** after new code is merged: [below](#update-the-vm).
 - **Deploy:** [`docs/deploy.md`](docs/deploy.md): `setup.sh`, what the host needs, `deploy/compose.yaml`, settings, updates, Komodo.
 - **Use:** [`docs/usage.md`](docs/usage.md): reviewing movies, TV and music, the library, the terminal command, troubleshooting.
+- **Features:** [`docs/features.md`](docs/features.md): what rip-review adds to ARM.
 - [What was tested](docs/testing.md).
+- **GitLab:** [`docs/gitlab.md`](docs/gitlab.md): the GitLab repo, its CI (opengrep and build on every MR), and the push mirror to GitHub.
 
 ## Update the VM
 
@@ -75,7 +77,7 @@ To pin a version or roll back, see [Update](docs/deploy.md#update) in the deploy
 
 - `src/routes/`: pages (`/` queue, `/video/$id`, `/music/$id`, `/game/$id`, `/library`, `/tracker`, `/rejected`, `/login`) `/api/thumb` (JPEG frames for thumbnails) and `/api/preview` (a title streamed as a 540p MP4 for watching in the review page, or as HLS for Safari, which won't play that stream: `src/server/hls.ts`).
 - `src/server/fns.ts`: every server function the pages call. Each one requires a session (`auth.ts`).
-- `src/server/`: staging scan, NAS library and safe file moves (`library.ts`, including sorting out a library movie folder in place, and saving a title with only some of its audio tracks through `remux.ts`), review ids for staging rips and library folders (`sources.ts`), ARM job list and database (`arm.ts`, `armdb.ts`), TMDb, MusicBrainz, TheDiscDB (`discdb.ts`), beets, background task queue, and the sqlite database (`db.ts`) holding the save history and the ripping tracker (`tracker.ts`).
+- `src/server/`: staging scan, NAS library and safe file moves (`library.ts`, including sorting out a library movie folder in place, and saving a title with only some of its audio tracks through `remux.ts`), finding commentary tracks by listening (`commentary.ts`, with an optional second opinion from an audio model on an Ollama server in `ollama.ts`), review ids for staging rips and library folders (`sources.ts`), ARM job list and database (`arm.ts`, `armdb.ts`), TMDb, MusicBrainz, TheDiscDB (`discdb.ts`), beets, background task queue, and the sqlite database (`db.ts`) holding the save history and the ripping tracker (`tracker.ts`).
 - `src/server/games.ts`: PlayStation 2 discs, which ARM copies whole as an `.iso` into `unidentified/`. It recognises them by the `SYSTEM.CNF` on the disc (read with `iso9660.ts`, without mounting it or any outside program), works out their SHA-1, and checks it against redump.org's list of verified discs (`redump.ts`, downloaded into `STATE_DIR/redump` and refreshed every 30 days). `src/lib/ps2.ts` parses `SYSTEM.CNF` and names the files.
 - `src/lib/discdb.ts`: matches a rip's titles to a TheDiscDB disc (by length, using MakeMKV's title order to tell same-length titles apart) and turns the match into roles, names, Jellyfin extras folders and episode numbers. Tested against real TheDiscDB data in `test/fixtures/`.
 - `public/`: served as is, without signing in: the web app manifest and icons that let it be added to an iPad or phone home screen and open full screen (see [usage](docs/usage.md#on-an-ipad-or-phone-add-it-to-the-home-screen)). The icons are drawn in `icon.svg`; `node scripts/icons.mjs` renders the PNGs from it. There's no service worker: nothing works without the server, and browsers only run one over HTTPS.

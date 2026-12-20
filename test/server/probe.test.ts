@@ -22,7 +22,7 @@ beforeEach(() => {
 
 describe('probe', () => {
   it('returns nothing for a missing file, without running ffprobe', async () => {
-    expect(await probe(path.join(tmp.path, 'missing.flac'))).toEqual({ duration: null, tags: {} })
+    expect(await probe(path.join(tmp.path, 'missing.flac'))).toEqual({ duration: null, tags: {}, audio: [] })
     expect(proc.run).not.toHaveBeenCalled()
   })
 
@@ -30,16 +30,36 @@ describe('probe', () => {
     const file = path.join(tmp.path, 'money.flac')
     await makeFiles(tmp.path, ['money.flac'])
     proc.run.mockResolvedValue(ffprobeSays({ duration: '382.4', tags: { TITLE: 'Money', Track: '6', ALBUM_ARTIST: 'Pink Floyd' } }))
-    expect(await probe(file)).toEqual({ duration: 382.4, tags: { title: 'Money', track: '6', album_artist: 'Pink Floyd' } })
-    expect(proc.run).toHaveBeenCalledWith('ffprobe', ['-v', 'error', '-show_entries', 'format=duration:format_tags', '-of', 'json', file], { timeoutMs: 60_000 })
+    expect(await probe(file)).toEqual({ duration: 382.4, tags: { title: 'Money', track: '6', album_artist: 'Pink Floyd' }, audio: [] })
+    expect(proc.run).toHaveBeenCalledWith(
+      'ffprobe',
+      ['-v', 'error', '-show_entries', 'format=duration:format_tags:stream=codec_type,codec_name,profile,channels:stream_tags=language,title', '-of', 'json', file],
+      { timeoutMs: 60_000 },
+    )
+  })
+
+  it('lists the audio tracks, with DTS-HD by its profile and no "und" language', async () => {
+    const file = path.join(tmp.path, 'episode.mkv')
+    await makeFiles(tmp.path, ['episode.mkv'])
+    const streams = [
+      { codec_type: 'video', codec_name: 'h264' },
+      { codec_type: 'audio', codec_name: 'dts', profile: 'DTS-HD MA', channels: 2, tags: { language: 'eng' } },
+      { codec_type: 'audio', codec_name: 'ac3', channels: 2, tags: { LANGUAGE: 'und', title: 'Commentary' } },
+      { codec_type: 'subtitle', codec_name: 'hdmv_pgs_subtitle', tags: { language: 'eng' } },
+    ]
+    proc.run.mockResolvedValue({ code: 0, stdout: JSON.stringify({ format: { duration: '1431.9' }, streams }), stderr: '' })
+    expect((await probe(file)).audio).toEqual([
+      { language: 'eng', codec: 'DTS-HD MA', channels: 2, title: null },
+      { language: null, codec: 'ac3', channels: 2, title: 'Commentary' },
+    ])
   })
 
   it('copes with ffprobe failing or not knowing the length', async () => {
     await makeFiles(tmp.path, ['broken.mkv', 'stream.ts'])
     proc.run.mockResolvedValueOnce({ code: 1, stdout: '', stderr: 'Invalid data found' })
-    expect(await probe(path.join(tmp.path, 'broken.mkv'))).toEqual({ duration: null, tags: {} })
+    expect(await probe(path.join(tmp.path, 'broken.mkv'))).toEqual({ duration: null, tags: {}, audio: [] })
     proc.run.mockResolvedValueOnce(ffprobeSays({ duration: 'N/A' }))
-    expect(await probe(path.join(tmp.path, 'stream.ts'))).toEqual({ duration: null, tags: {} })
+    expect(await probe(path.join(tmp.path, 'stream.ts'))).toEqual({ duration: null, tags: {}, audio: [] })
   })
 
   it('remembers results until the file changes', async () => {

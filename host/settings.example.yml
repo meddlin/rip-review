@@ -35,6 +35,9 @@ app_password: ""
 tmdb_api_key: ""
 # Optional contact (URL or email) sent to MusicBrainz in the User-Agent, as they ask.
 musicbrainz_contact: ""
+# Optional Ollama server with an audio model (http://host:11434), for a second opinion on audio
+# tracks that may be commentaries. Pull the model there first: ollama pull gemma4:e2b
+ollama_url: ""
 # MusicBrainz Picard in the browser (port 5800), for hard-to-match albums.
 picard_enabled: true
 # VLC in the browser (port 5810) showing the disc in the drive with its menus, to see which menu
