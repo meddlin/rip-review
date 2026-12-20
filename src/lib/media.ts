@@ -169,3 +169,19 @@ export function cleanName(text: string) {
 }
 
 export const pad = (n: number, width = 2) => String(n).padStart(width, '0')
+
+/**
+ * Each title's file name without the start they all share, for a compact list. ARM names every title of a
+ * disc "<disc label>_t00.mkv", so "Avatar- The Last Airbender Book Two- Earth Disc 3_t00.mkv" becomes
+ * "t00.mkv". The cut is after a separator, so whole words are kept, and short shared starts are left alone.
+ */
+export function shortTitleNames(rels: string[]): Map<string, string> {
+  const out = new Map(rels.map((r) => [r, r]))
+  if (rels.length < 2) return out
+  let shared = rels[0]
+  for (const r of rels) while (!r.startsWith(shared)) shared = shared.slice(0, -1)
+  const cut = Math.max(...['/', '_', ' ', '-', '.'].map((c) => shared.lastIndexOf(c))) + 1
+  if (cut < 8) return out
+  for (const r of rels) out.set(r, r.slice(cut))
+  return out
+}

@@ -16,6 +16,7 @@ import {
   bytesPerSecond,
   etaSeconds,
   settleStatus,
+  shortTitleNames,
   trackFit,
 } from '../src/lib/media'
 import { clashingDests, commentaryDest, planVideoSave, type VideoSaveInput } from '../src/lib/plan'
@@ -523,6 +524,19 @@ describe('commentaryDest', () => {
     expect(commentaryDest('Heat (1995)/Heat (1995).mkv', 'Heat (1995)')).toBe('Heat (1995)/extras/Heat (1995) - Commentary.mkv')
     expect(commentaryDest('Show/Season 02/Show - S02E01.mp4', 'Show', 2)).toBe('Show/extras/Show - S02E01 - Commentary 2.mp4')
     expect(commentaryDest('Show/behind the scenes/S01 (E01-E05) Gag Reel.mkv', 'Show')).toBe('Show/behind the scenes/S01 (E01-E05) Gag Reel - Commentary.mkv')
+  })
+})
+
+describe('shortTitleNames', () => {
+  it("drops the disc label ARM puts at the start of every title's file name", () => {
+    const rels = ['Avatar- The Last Airbender Book Two- Earth Disc 3_t00.mkv', 'Avatar- The Last Airbender Book Two- Earth Disc 3_t01.mkv', 'Avatar- The Last Airbender Book Two- Earth Disc 3_t13.mkv']
+    expect([...shortTitleNames(rels).values()]).toEqual(['t00.mkv', 't01.mkv', 't13.mkv'])
+  })
+  it('keeps names that share little, and a title on its own', () => {
+    const movie = ['Heat (1995).mkv', 'extras/title_t03.mkv', 'extras/title_t04.mkv']
+    expect([...shortTitleNames(movie).values()]).toEqual(movie)
+    expect([...shortTitleNames(['title_t00.mkv', 'title_t01.mkv']).values()]).toEqual(['title_t00.mkv', 'title_t01.mkv'])
+    expect([...shortTitleNames(['Some Disc_t00.mkv']).values()]).toEqual(['Some Disc_t00.mkv'])
   })
 })
 
