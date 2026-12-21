@@ -17,6 +17,7 @@ import {
   etaSeconds,
   settleStatus,
   shortTitleNames,
+  splitAtEpisode,
   trackFit,
 } from '../src/lib/media'
 import { clashingDests, commentaryDest, planVideoSave, type VideoSaveInput } from '../src/lib/plan'
@@ -537,6 +538,30 @@ describe('shortTitleNames', () => {
     expect([...shortTitleNames(movie).values()]).toEqual(movie)
     expect([...shortTitleNames(['title_t00.mkv', 'title_t01.mkv']).values()]).toEqual(['title_t00.mkv', 'title_t01.mkv'])
     expect([...shortTitleNames(['Some Disc_t00.mkv']).values()]).toEqual(['Some Disc_t00.mkv'])
+  })
+})
+
+describe('splitAtEpisode', () => {
+  it('cuts after the episode code and the separator that follows', () => {
+    expect(splitAtEpisode('Avatar - The Last Airbender (2005) - S01E17 - The Northern Air Temple.mkv')).toEqual([
+      'Avatar - The Last Airbender (2005) - S01E17 - ',
+      'The Northern Air Temple.mkv',
+    ])
+    expect(splitAtEpisode('show.s02e03.mkv')).toEqual(['show.s02e03', '.mkv'])
+  })
+  it('keeps a multi-episode code whole', () => {
+    expect(splitAtEpisode('Show - S01E01-E02 - Pilot.mkv')).toEqual(['Show - S01E01-E02 - ', 'Pilot.mkv'])
+    expect(splitAtEpisode('Show S01E01E02 Pilot.mkv')).toEqual(['Show S01E01E02 ', 'Pilot.mkv'])
+  })
+  it('gives null with no code or nothing after it', () => {
+    expect(splitAtEpisode('Pilot.mkv')).toBeNull()
+    expect(splitAtEpisode('Show - S01E01 - ')).toBeNull()
+  })
+  it('stays fast on long names that nearly match', () => {
+    const start = performance.now()
+    expect(splitAtEpisode(`${'S1E'.repeat(20000)}x`)).toBeNull()
+    expect(splitAtEpisode(`S01E01${'-'.repeat(20000)}`)).toBeNull()
+    expect(performance.now() - start).toBeLessThan(500)
   })
 })
 

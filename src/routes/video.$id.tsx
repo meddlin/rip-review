@@ -33,7 +33,7 @@ import { Input } from '~/components/ui/input'
 import { NativeSelect, NativeSelectOption } from '~/components/ui/native-select'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '~/components/ui/table'
 import { errorText, useAsync, useDebounced } from '~/lib/hooks'
-import { EXTRA_FOLDERS, formatClock, formatLength, formatSize, shortTitleNames, type ExtraFolder, type VideoRole } from '~/lib/media'
+import { EXTRA_FOLDERS, formatClock, formatLength, formatSize, shortTitleNames, splitAtEpisode, type ExtraFolder, type VideoRole } from '~/lib/media'
 import { sameEpisodeName, seasonOverview, type EpisodeLine } from '~/lib/nas'
 import { isConfident, type DiscMatch } from '~/lib/discdb'
 import { clashingDests, destKey, type PlanFile } from '~/lib/plan'
@@ -193,13 +193,13 @@ function FrameViewer({ id, row, start, onClose, onPlay }: { id: string; row: Row
  * name stays readable ("…S01E17 - The Northern Air Temple.mkv"). The whole name is in the tooltip.
  */
 function NasFileName({ name }: { name: string }) {
-  const m = name.match(/^(.*?S\d+E\d+(?:-?E\d+)*\s*-?\s*)(.+)$/i)
+  const parts = splitAtEpisode(name)
   return (
     <div className="flex min-w-0 font-mono text-xs" title={name}>
-      {m ? (
+      {parts ? (
         <>
-          <span className="min-w-[2ch] truncate whitespace-pre text-muted-foreground">{m[1]}</span>
-          <span className="max-w-[calc(100%-2ch)] shrink-0 truncate">{m[2]}</span>
+          <span className="min-w-[2ch] truncate whitespace-pre text-muted-foreground">{parts[0]}</span>
+          <span className="max-w-[calc(100%-2ch)] shrink-0 truncate">{parts[1]}</span>
         </>
       ) : (
         <span className="min-w-0 truncate">{name}</span>
