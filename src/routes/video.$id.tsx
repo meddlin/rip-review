@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { createFileRoute, useRouter } from '@tanstack/react-router'
 import {
   ArrowRight,
@@ -8,6 +8,8 @@ import {
   ChevronDown,
   ChevronLeft,
   ChevronRight,
+  ChevronsDownUp,
+  ChevronsUpDown,
   ChevronUp,
   CircleAlert,
   CircleCheck,
@@ -16,6 +18,7 @@ import {
   Film,
   FolderOpen,
   Headphones,
+  Info,
   Play,
   Save,
   Search,
@@ -30,12 +33,13 @@ import { Input } from '~/components/ui/input'
 import { NativeSelect, NativeSelectOption } from '~/components/ui/native-select'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '~/components/ui/table'
 import { errorText, useAsync, useDebounced } from '~/lib/hooks'
-import { EXTRA_FOLDERS, formatClock, formatLength, formatSize, type ExtraFolder, type VideoRole } from '~/lib/media'
+import { EXTRA_FOLDERS, formatClock, formatLength, formatSize, shortTitleNames, splitAtEpisode, type ExtraFolder, type VideoRole } from '~/lib/media'
+import { sameEpisodeName, seasonOverview, type EpisodeLine } from '~/lib/nas'
 import { isConfident, type DiscMatch } from '~/lib/discdb'
 import { clashingDests, destKey, type PlanFile } from '~/lib/plan'
 import { cn } from '~/lib/utils'
 import { VideoPlayer, darkButton } from '~/components/VideoPlayer'
-import { NasPanel } from '~/components/NasPanel'
+import { EpisodeChip, nasDescription, SeasonSummary, ShowExtras } from '~/components/NasSeason'
 import { checkAudio, checkVideoTarget, discdbLookup, getVideoRip, previewVideoSave, rejectRip, saveVideo, tmdbEpisodes, tmdbSearch } from '~/server/fns'
 import { ExternalLink } from './__root'
 
@@ -102,6 +106,9 @@ const ROLE_OPTIONS: Record<'movie' | 'tv', { value: VideoRole; label: string }[]
     { value: 'ignore', label: 'Not wanted' },
   ],
 }
+
+/** What a title is, in a row of the titles table. */
+const ROLE_SHORT: Record<VideoRole, string> = { main: 'Main feature', episode: 'Episode', extra: 'Bonus feature', playall: 'Play all', ignore: 'Not wanted' }
 
 const KIND_LABEL = { movies: 'Movie', tv: 'TV', unidentified: 'Unidentified' } as const
 
@@ -181,6 +188,82 @@ function FrameViewer({ id, row, start, onClose, onPlay }: { id: string; row: Row
   )
 }
 
+/**
+ * A file on the NAS in a narrow column: the show's name and "S01E17" give way first, so the episode's own
+ * name stays readable ("…S01E17 - The Northern Air Temple.mkv"). The whole name is in the tooltip.
+ */
+function NasFileName({ name }: { name: string }) {
+  const parts = splitAtEpisode(name)
+  return (
+    <div className="flex min-w-0 font-mono text-xs" title={name}>
+      {parts ? (
+        <>
+          <span className="min-w-[2ch] truncate whitespace-pre text-muted-foreground">{parts[0]}</span>
+          <span className="max-w-[calc(100%-2ch)] shrink-0 truncate">{parts[1]}</span>
+        </>
+      ) : (
+        <span className="min-w-0 truncate">{name}</span>
+      )}
+    </div>
+  )
+}
+
+/** The arrow that opens a row of the titles table. The whole row opens it too; this is the keyboard's way in. */
+function OpenButton({ open, label, onClick }: { open: boolean; label: string; onClick: () => void }) {
+  return (
+    <Button
+      type="button"
+      size="icon-sm"
+      variant="ghost"
+      aria-expanded={open}
+      aria-label={`${open ? 'Close' : 'Open'} ${label}`}
+      onClick={(e) => {
+        e.stopPropagation()
+        onClick()
+      }}
+    >
+      <ChevronRight className={cn('transition-transform', open && 'rotate-90')} />
+    </Button>
+  )
+}
+
+/**
+ * An episode number, applied on Enter or on leaving the box rather than at each keystroke: the title moves to
+ * its episode's row in the table, and typing "17" shouldn't send it to E01 on the way. Esc puts it back.
+ */
+function EpisodeNumber({ value, onChange, label }: { value: number; onChange: (n: number) => void; label: string }) {
+  const [draft, setDraft] = useState<string | null>(null)
+  const ref = useRef<HTMLInputElement>(null)
+  const apply = (follow: boolean) => {
+    if (draft === null) return
+    setDraft(null)
+    const n = Number(draft)
+    if (draft.trim() === '' || !Number.isInteger(n) || n === value) return
+    onChange(n)
+    // Keep the box in sight once its row has moved
+    if (follow) requestAnimationFrame(() => ref.current?.scrollIntoView({ block: 'center', behavior: 'smooth' }))
+  }
+  return (
+    <Input
+      ref={ref}
+      type="number"
+      min={1}
+      value={draft ?? value}
+      onChange={(e) => setDraft(e.target.value)}
+      onBlur={() => apply(false)}
+      onKeyDown={(e) => {
+        if (e.key === 'Enter') {
+          e.preventDefault()
+          apply(true)
+        } else if (e.key === 'Escape') setDraft(null)
+      }}
+      className="h-8 w-16 px-2"
+      title="Episode number (Enter to apply)"
+      aria-label={label}
+    />
+  )
+}
+
 function initialRows(rip: Awaited<ReturnType<typeof getVideoRip>>, type: 'movie' | 'tv'): Row[] {
   let order = 0
   return rip.files.map((f, i) => {
@@ -215,6 +298,7 @@ function VideoReview() {
   const [zoom, setZoom] = useState<{ rel: string; frame: number } | null>(null)
   const [watch, setWatch] = useState<{ rel: string; start: number; audio?: number } | null>(null)
   const [audioFor, setAudioFor] = useState<string | null>(null) // the title whose audio tracks are listed
+  const [opened, setOpened] = useState<ReadonlySet<string>>(() => new Set()) // titles open in the titles table
   const [tracks, setTracks] = useState<Record<string, Track[] | 'error'>>({})
   const [checks, setChecks] = useState<Record<string, AudioCheck | 'error'>>({})
   const [checking, setChecking] = useState<string | null>(null)
@@ -456,6 +540,488 @@ function VideoReview() {
                 text: `Ready to ${fromLibrary ? 'rename' : 'save'}: ${plan.moves.length} file${plan.moves.length === 1 ? '' : 's'} to ${type === 'movie' ? 'movies' : 'tv'}/`,
               }
 
+
+  // ---- The titles table: for TV, a row per episode of the season (on the NAS, from this disc, or both),
+  // then this disc's other titles; for a movie, a row per title. A row opens to check its title. ----
+  const byRel = new Map(rows.map((r) => [r.rel, r]))
+  const shortNames = useMemo(() => shortTitleNames(rip.files.map((f) => f.rel)), [rip.files])
+  /** Open the titles if none of them is, otherwise close them (an episode's row can hold more than one). */
+  const toggle = (rels: string[]) =>
+    setOpened((o) => {
+      const next = new Set(o)
+      const close = rels.some((r) => next.has(r))
+      for (const r of rels) {
+        if (close) next.delete(r)
+        else next.add(r)
+      }
+      return next
+    })
+  /** After a change that moves a title to another row, bring it back into view. */
+  const follow = (el: Element, block: ScrollLogicalPosition = 'nearest') => requestAnimationFrame(() => el.scrollIntoView({ block, behavior: 'smooth' }))
+  const tmdbEpisodeList = episodes.data ?? []
+  const seasonLines: EpisodeLine[] =
+    type === 'tv'
+      ? seasonOverview({ season, show: target.data?.show ?? null, incoming: episodeRows.map((r) => ({ rel: r.rel, episode: episodeNumber(r) })), tmdb: tmdbEpisodeList })
+      : []
+  const placed = new Set(seasonLines.flatMap((l) => l.incoming))
+  // An episode without a usable number (0, say) isn't on any line, so it's listed with the other titles
+  const otherRows = type === 'tv' ? rows.filter((r) => !placed.has(r.rel)) : rows
+  const tableCols = type === 'tv' ? 5 : 4
+
+  /** A title in one line: its middle frame, its file name (without the disc label), its length, and signs of what was found. */
+  const titleLine = (r: Row) => {
+    const check = checkOf(r.rel)
+    const commentary = commentaryOf(r)
+    const companion = r.role === 'episode' ? rows.find((x) => x.role === 'extra' && x.commentaryFor === episodeNumber(r)) : undefined
+    const unwanted = !SAVED_ROLES.includes(r.role)
+    return (
+      <div key={r.rel} className="flex min-w-0 items-center gap-2.5">
+        <button
+          type="button"
+          title="Show larger"
+          className={cn(
+            'hidden shrink-0 cursor-zoom-in overflow-hidden rounded leading-none ring-primary ring-offset-1 ring-offset-card transition-all hover:ring-2 focus-visible:ring-2 focus-visible:outline-none lg:block',
+            unwanted && 'opacity-50 hover:opacity-100',
+          )}
+          onClick={(e) => {
+            e.stopPropagation()
+            setZoom({ rel: r.rel, frame: 1 })
+          }}
+        >
+          <img className="aspect-video w-16 max-w-none bg-black object-cover" loading="lazy" alt={`${r.rel}, middle frame`} src={thumbUrl(rip.id, r, FRAMES[1])} />
+        </button>
+        <span className="min-w-12 truncate font-mono text-[0.82rem]" title={r.rel}>
+          {shortNames.get(r.rel) ?? r.rel}
+        </span>
+        <span className="shrink-0 tabular-nums text-muted-foreground" title={formatClock(r.length)}>
+          {formatLength(r.length)}
+        </span>
+        {checking === r.rel && (
+          <span title="Listening for commentaries…" className="shrink-0">
+            <Spinner className="size-3.5 text-muted-foreground" />
+          </span>
+        )}
+        {r.note && (
+          <span title={r.note} className="shrink-0 text-muted-foreground">
+            <Info className="size-3.5" aria-label="Note from TheDiscDB" />
+          </span>
+        )}
+        {r.audio && SAVED_ROLES.includes(r.role) && (
+          <span title={audioSummary(r.audio, check?.tracks.length ?? null, commentary)} className="shrink-0 text-accent-foreground">
+            <AudioLines className="size-3.5" aria-label="Only some audio tracks kept" />
+          </span>
+        )}
+        {SAVED_ROLES.includes(r.role) && (commentary.length > 0 || companion) && (
+          <Badge
+            variant="secondary"
+            className="shrink-0 gap-1 font-normal"
+            title={
+              companion
+                ? `Its commentary version (${shortNames.get(companion.rel) ?? companion.rel}) is saved as a bonus feature`
+                : `Audio ${commentary.map((t) => t + 1).join(', ')}: saved as a bonus feature of its own`
+            }
+          >
+            <Headphones />
+            <span className="hidden xl:inline">+ commentary</span>
+          </Badge>
+        )}
+      </div>
+    )
+  }
+
+  /** Everything about one title, shown when its row is open: frames, what it is, episode, name and audio. */
+  const titleEditor = (r: Row) => {
+    const epIndex = episodeRows.findIndex((e) => e.rel === r.rel)
+    const epNo = r.role === 'episode' ? episodeNumber(r) : 0
+    const saved = SAVED_ROLES.includes(r.role)
+    const list = tracks[r.rel]
+    const audioOpen = audioFor === r.rel && saved
+    const check = checkOf(r.rel)
+    const commentary = commentaryOf(r)
+    const trackCount = Array.isArray(list) ? list.length : (check?.tracks.length ?? null)
+    const onlyTrackIsCommentary = check?.tracks.length === 1 && check.tracks[0].commentary
+    return (
+      <div data-title-editor={r.rel} className="flex animate-in flex-wrap gap-x-5 gap-y-4 rounded-lg border bg-card p-4 shadow-xs fade-in slide-in-from-top-1">
+        <div className={cn('flex shrink-0 gap-1.5 self-start transition-opacity', !saved && 'opacity-50 hover:opacity-100')}>
+          {FRAMES.map((p, i) => (
+            <button
+              key={p}
+              type="button"
+              title="Show larger"
+              className="cursor-zoom-in overflow-hidden rounded-md leading-none ring-primary ring-offset-2 ring-offset-card transition-all hover:ring-2 focus-visible:ring-2 focus-visible:outline-none"
+              onClick={() => setZoom({ rel: r.rel, frame: i })}
+            >
+              <img className="aspect-video w-28 max-w-none bg-black object-cover xl:w-36" loading="lazy" alt={`${r.rel}, frame ${i + 1}`} src={thumbUrl(rip.id, r, p)} />
+            </button>
+          ))}
+          <button
+            type="button"
+            className="flex w-10 shrink-0 items-center justify-center rounded-md bg-muted text-foreground transition-colors hover:bg-primary hover:text-primary-foreground focus-visible:bg-primary focus-visible:text-primary-foreground focus-visible:outline-none"
+            title="Watch this title"
+            aria-label={`Watch ${r.rel}`}
+            onClick={() => setWatch({ rel: r.rel, start: 0 })}
+          >
+            <Play className="size-4 fill-current" />
+          </button>
+        </div>
+
+        <div className="flex min-w-72 flex-1 flex-col gap-3">
+          <div className="flex flex-wrap items-baseline gap-x-3 gap-y-0.5">
+            <Mono className="text-foreground">{r.rel}</Mono>
+            <span className="text-sm text-muted-foreground tabular-nums" title={formatClock(r.length)}>
+              {formatLength(r.length)} · {formatSize(r.size)}
+            </span>
+          </div>
+          {r.note && (
+            <p className="flex items-start gap-1.5 text-xs text-warning">
+              <CircleAlert className="mt-0.5 size-3 shrink-0" aria-hidden />
+              {r.note}
+            </p>
+          )}
+          <div className="flex flex-wrap items-end gap-3">
+            <Field label="What is it?" className="w-52">
+              <NativeSelect
+                size="sm"
+                aria-label={`What ${r.rel} is`}
+                value={r.role}
+                onChange={(e) => {
+                  setRow(r.rel, { role: e.target.value as VideoRole })
+                  follow(e.target, 'center') // an episode moves to its row, and back to the other titles
+                }}
+                className="w-full"
+              >
+                {ROLE_OPTIONS[type].map((o) => (
+                  <NativeSelectOption key={o.value} value={o.value}>
+                    {o.label}
+                  </NativeSelectOption>
+                ))}
+              </NativeSelect>
+            </Field>
+            {r.role === 'extra' && (
+              <Field label="Folder" className="w-52">
+                <NativeSelect
+                  size="sm"
+                  aria-label={`Bonus feature folder for ${r.rel}`}
+                  value={r.extraFolder}
+                  onChange={(e) => setRow(r.rel, { extraFolder: e.target.value as ExtraFolder })}
+                  className="w-full font-mono text-xs"
+                >
+                  {EXTRA_FOLDERS.map((f) => (
+                    <NativeSelectOption key={f} value={f}>
+                      {f}/
+                    </NativeSelectOption>
+                  ))}
+                </NativeSelect>
+              </Field>
+            )}
+            {type === 'tv' && r.role === 'episode' && (
+              <div className="flex flex-col gap-1.5">
+                <span className="text-xs font-medium text-muted-foreground">Episode</span>
+                <div className="flex items-center gap-1 tabular-nums">
+                  <span className="text-xs font-medium text-muted-foreground">S{String(season).padStart(2, '0')}E</span>
+                  <EpisodeNumber value={epNo} onChange={(n) => setRow(r.rel, { episode: n })} label={`Episode number of ${r.rel}`} />
+                  <Button
+                    size="icon-sm"
+                    variant="ghost"
+                    disabled={epIndex === 0}
+                    onClick={(e) => {
+                      move(r.rel, -1)
+                      follow(e.currentTarget)
+                    }}
+                    title="Earlier episode"
+                    aria-label="Earlier episode"
+                  >
+                    <ChevronUp />
+                  </Button>
+                  <Button
+                    size="icon-sm"
+                    variant="ghost"
+                    disabled={epIndex === episodeRows.length - 1}
+                    onClick={(e) => {
+                      move(r.rel, 1)
+                      follow(e.currentTarget)
+                    }}
+                    title="Later episode"
+                    aria-label="Later episode"
+                  >
+                    <ChevronDown />
+                  </Button>
+                </div>
+              </div>
+            )}
+            {(r.role === 'extra' || r.role === 'episode') && (
+              <Field label="Name" className="min-w-60 flex-1">
+                <Input
+                  value={r.name}
+                  aria-label={`Name for ${r.rel}`}
+                  onChange={(e) => setRow(r.rel, { name: e.target.value, commentaryFor: undefined })} // a typed name is used as it is
+                  placeholder={r.role === 'episode' ? episodeNames[epNo] || 'Episode name' : (r.rel.split('/').pop() ?? '').replace(/\.[^.]+$/, '')}
+                  className="h-8 w-full"
+                />
+              </Field>
+            )}
+          </div>
+          {saved && (
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
+              <Button
+                type="button"
+                size="xs"
+                variant={r.audio ? 'secondary' : 'outline'}
+                className={cn(r.audio && 'bg-accent text-accent-foreground')}
+                aria-expanded={audioFor === r.rel}
+                title="Choose which audio tracks the saved file keeps"
+                onClick={() => toggleAudioList(r.rel)}
+              >
+                <AudioLines />
+                {audioSummary(r.audio, trackCount, commentary)}
+                <ChevronDown className={cn('transition-transform', audioFor === r.rel && 'rotate-180')} />
+              </Button>
+              {checking === r.rel && (
+                <span className="flex items-center gap-1.5 text-xs text-muted-foreground">
+                  <Spinner className="size-3" />
+                  Listening for commentaries…
+                </span>
+              )}
+              {commentary.length > 0 && (
+                <span className="flex items-start gap-1 text-xs text-accent-foreground">
+                  <Headphones className="mt-0.5 size-3 shrink-0" aria-hidden />
+                  {commentary.length === 1 ? `Audio ${commentary[0] + 1} is a commentary` : `Audio ${commentary.map((t) => t + 1).join(', ')} are commentaries`}: saved as{' '}
+                  {commentary.length === 1 ? 'its own bonus feature' : 'bonus features of their own'}.
+                </span>
+              )}
+              {onlyTrackIsCommentary && (
+                <span className="flex items-start gap-1 text-xs text-accent-foreground">
+                  <Headphones className="mt-0.5 size-3 shrink-0" aria-hidden />
+                  This title sounds like a commentary{r.role === 'extra' ? '' : ': save it as a bonus feature'}.
+                </span>
+              )}
+            </div>
+          )}
+        </div>
+
+        {audioOpen && (
+          <div className="flex basis-full animate-in flex-col gap-3 rounded-lg border bg-muted/30 p-4 fade-in slide-in-from-top-1">
+            <div className="flex flex-wrap items-center gap-2">
+              <AudioLines className="size-4 text-primary" aria-hidden />
+              <strong className="min-w-0 text-sm break-all">Audio tracks to keep in {r.rel}</strong>
+              <span className="flex-1" />
+              <Button type="button" size="sm" variant="outline" disabled={!r.audio && commentary.length === 0} onClick={() => setRow(r.rel, { audio: undefined, commentary: [] })}>
+                Keep all
+              </Button>
+              <Button type="button" size="sm" onClick={() => setAudioFor(null)}>
+                <Check />
+                Done
+              </Button>
+            </div>
+            {list === undefined && (
+              <p className="flex items-center gap-2 text-sm text-muted-foreground">
+                <Spinner />
+                Reading the audio tracks…
+              </p>
+            )}
+            {list === 'error' && (
+              <div className="flex flex-wrap items-center gap-2">
+                <ErrorText>Couldn't read this title's audio tracks.</ErrorText>
+                <Button type="button" size="xs" variant="outline" onClick={() => loadTracks(r.rel)}>
+                  Try again
+                </Button>
+              </div>
+            )}
+            {Array.isArray(list) && list.length === 0 && <p className="text-sm text-muted-foreground">This title has no audio tracks.</p>}
+            {Array.isArray(list) && list.length > 0 && (
+              <ul className="divide-y rounded-md border">
+                {list.map((t) => {
+                  const choice = trackChoice(r, t.index)
+                  const found = check?.tracks.find((c) => c.track === t.index)
+                  const verdict = found ? verdictText(found) : ''
+                  return (
+                    <li key={t.index} className={cn('flex flex-wrap items-center gap-2 px-3 py-2 transition-colors', choice === 'drop' ? 'bg-muted/50 text-muted-foreground' : 'bg-card')}>
+                      <span className="min-w-0 flex-1 text-sm">
+                        <span className="font-medium">Audio {t.index + 1}:</span> {t.label}
+                        {verdict && (
+                          <Badge variant={found?.commentary ? 'secondary' : 'outline'} className="ml-2 align-middle font-normal" title={found?.model?.evidence || undefined}>
+                            {verdict}
+                          </Badge>
+                        )}
+                      </span>
+                      <Button type="button" size="xs" variant="ghost" title="Play this title with this audio track" onClick={() => setWatch({ rel: r.rel, start: 0, audio: t.index })}>
+                        <Headphones />
+                        Listen
+                      </Button>
+                      {list.length > 1 && (
+                        <>
+                          <NativeSelect
+                            size="sm"
+                            aria-label={`What to do with audio ${t.index + 1} of ${r.rel}`}
+                            value={choice}
+                            onChange={(e) => setTrack(r, t.index, e.target.value as TrackChoice, list.length)}
+                          >
+                            <NativeSelectOption value="keep">Keep in this file</NativeSelectOption>
+                            {!fromLibrary && <NativeSelectOption value="commentary">Save on its own (commentary)</NativeSelectOption>}
+                            <NativeSelectOption value="drop">Leave out</NativeSelectOption>
+                          </NativeSelect>
+                          <Button
+                            type="button"
+                            size="xs"
+                            variant="outline"
+                            disabled={r.audio?.length === 1 && r.audio[0] === t.index && commentary.length === 0}
+                            onClick={() => setRow(r.rel, { audio: [t.index], commentary: [] })}
+                          >
+                            Only this one
+                          </Button>
+                        </>
+                      )}
+                    </li>
+                  )
+                })}
+              </ul>
+            )}
+            {check?.modelError && <p className="text-xs text-warning">{check.modelError}</p>}
+            <p className="text-xs text-muted-foreground">
+              The saved file keeps the video, subtitles and chapters with only the tracks kept in it, and the first one plays by default.
+              {!fromLibrary && ' A commentary saved on its own is a copy of the title with only that track, in its bonus-feature folder.'}{' '}
+              Nothing is re-encoded, so it takes about as long as copying the file.
+              {fromLibrary && ' The file on the NAS is rewritten: the other tracks are removed from it.'}
+            </p>
+          </div>
+        )}
+      </div>
+    )
+  }
+
+  /**
+   * An episode's name: TMDb's, and this disc's name for its title when that's a different one, or TMDb's name
+   * for another episode (both signs that the number is off).
+   */
+  const episodeName = (l: EpisodeLine, titles: Row[]) => {
+    const discNames = titles.map((t) => t.name.trim()).filter(Boolean)
+    const shown = l.name || discNames[0] || null
+    const hints = discNames.flatMap((n) => {
+      const differs = !shown || !sameEpisodeName(n, shown)
+      const elsewhere = tmdbEpisodeList.find((e) => e.number !== l.episode && sameEpisodeName(e.name, n))
+      const tag = elsewhere && `E${String(elsewhere.number).padStart(2, '0')} on TMDb`
+      if (differs) return [`This disc: ${n}${tag ? ` (${tag})` : ''}`]
+      return tag ? [`TMDb has this name as ${tag.replace(' on TMDb', '')}`] : []
+    })
+    return (
+      <div className="min-w-0">
+        <div className="line-clamp-2 whitespace-normal" title={shown ?? undefined}>
+          {shown ?? <span className="text-muted-foreground">—</span>}
+        </div>
+        {hints.map((h) => (
+          <div key={h} className="text-xs whitespace-normal text-warning" title="Check the episode number">
+            {h}
+          </div>
+        ))}
+      </div>
+    )
+  }
+
+  const editorRow = (r: Row) => (
+    <TableRow key={`title:${r.rel}`} className="bg-muted/30 hover:bg-muted/30">
+      <TableCell colSpan={tableCols} className="px-4 pt-1 pb-4 whitespace-normal">
+        {titleEditor(r)}
+      </TableCell>
+    </TableRow>
+  )
+
+  // One flat list of rows, keyed, so a title that moves to another row (a new episode number, or no longer an
+  // episode) keeps its open editor and the focus in it
+  const tableRows: ReactNode[] = []
+  if (type === 'tv') {
+    if (!seasonLines.length && !target.loading) {
+      tableRows.push(
+        <TableRow key="no-episodes" className="hover:bg-transparent">
+          <TableCell colSpan={tableCols} className="px-5 py-4 whitespace-normal text-muted-foreground">
+            No episodes yet: open a title below and set it to "Episode".
+          </TableCell>
+        </TableRow>,
+      )
+    }
+    for (const l of seasonLines) {
+      const titles = l.incoming.map((rel) => byRel.get(rel)).filter((r): r is Row => !!r)
+      const open = titles.some((t) => opened.has(t.rel))
+      tableRows.push(
+        <TableRow
+          key={`episode:${l.episode}`}
+          id={`episode-${l.episode}`}
+          data-status={l.status}
+          className={cn(
+            'scroll-mt-24',
+            titles.length ? 'cursor-pointer' : 'hover:bg-transparent',
+            l.status === 'both' && 'bg-danger-soft/60 hover:bg-danger-soft',
+            l.status === 'missing' && 'text-muted-foreground',
+          )}
+          onClick={titles.length ? () => toggle(l.incoming) : undefined}
+        >
+          <TableCell className="pr-0 pl-4">{titles.length > 0 && <OpenButton open={open} label={`E${String(l.episode).padStart(2, '0')}`} onClick={() => toggle(l.incoming)} />}</TableCell>
+          <TableCell>
+            <EpisodeChip line={l} />
+          </TableCell>
+          <TableCell>{episodeName(l, titles)}</TableCell>
+          <TableCell>
+            {l.nas.length ? (
+              l.nas.map((f) => <NasFileName key={f} name={f} />)
+            ) : (
+              <span className="text-muted-foreground">—</span>
+            )}
+          </TableCell>
+          <TableCell className="pr-5">{titles.length ? <div className="flex flex-col gap-1">{titles.map(titleLine)}</div> : <span className="text-muted-foreground">—</span>}</TableCell>
+        </TableRow>,
+      )
+      for (const t of titles) if (opened.has(t.rel)) tableRows.push(editorRow(t))
+    }
+    if (otherRows.length) {
+      tableRows.push(
+        <TableRow key="others:title" className="border-t-2 hover:bg-transparent">
+          <TableHead colSpan={tableCols} className="h-auto px-5 pt-5 pb-1 text-sm font-semibold">
+            Other titles on this disc <span className="ml-1 font-normal text-muted-foreground tabular-nums">{otherRows.length}</span>
+          </TableHead>
+        </TableRow>,
+        <TableRow key="others:columns" className="hover:bg-transparent">
+          <TableHead />
+          <TableHead className="text-muted-foreground">What is it?</TableHead>
+          <TableHead colSpan={2} className="text-muted-foreground">
+            Name
+          </TableHead>
+          <TableHead className="pr-5 text-muted-foreground">From this disc</TableHead>
+        </TableRow>,
+      )
+    }
+  }
+  for (const r of otherRows) {
+    const open = opened.has(r.rel)
+    const unwanted = !SAVED_ROLES.includes(r.role)
+    tableRows.push(
+      <TableRow key={`row:${r.rel}`} className={cn('cursor-pointer', unwanted && 'text-muted-foreground')} onClick={() => toggle([r.rel])}>
+        <TableCell className="pr-0 pl-4">
+          <OpenButton open={open} label={shortNames.get(r.rel) ?? r.rel} onClick={() => toggle([r.rel])} />
+        </TableCell>
+        <TableCell>
+          <div className="truncate">{ROLE_SHORT[r.role]}</div>
+          {r.role === 'extra' && <div className="truncate font-mono text-xs text-muted-foreground">{r.extraFolder}/</div>}
+          {r.role === 'episode' && type === 'tv' && <div className="text-xs text-destructive">no episode number</div>}
+        </TableCell>
+        <TableCell colSpan={type === 'tv' ? 2 : 1}>
+          <div className="truncate" title={r.name || undefined}>
+            {r.role === 'extra' && r.commentaryFor !== undefined ? (
+              <span className="text-muted-foreground">Commentary for E{String(r.commentaryFor).padStart(2, '0')}</span>
+            ) : (r.role === 'extra' || r.role === 'episode') && r.name.trim() ? (
+              r.name
+            ) : r.role === 'extra' ? (
+              <span className="text-muted-foreground italic">keeps its file name</span>
+            ) : (
+              <span className="text-muted-foreground">—</span>
+            )}
+          </div>
+        </TableCell>
+        <TableCell className="pr-5">{titleLine(r)}</TableCell>
+      </TableRow>,
+    )
+    if (open) tableRows.push(editorRow(r))
+  }
+  const discViewerHint = session.config.discViewerPort > 0 && !fromLibrary
+
   return (
     <>
       <PageHeader
@@ -696,290 +1262,83 @@ function VideoReview() {
           )}
         </Section>
 
-        <Section step={4} title="Titles on the disc" bodyClassName="flex flex-col gap-3 p-0 pb-4">
-          {session.config.discViewerPort > 0 && !fromLibrary && (
-            <Notice tone="info" className="mx-5 mt-4">
-              Not sure which file is which? Put the disc back in the drive and open the{' '}
-              <ExternalLink port={session.config.discViewerPort} label="disc viewer" className="text-current" />: pick an item in the disc's menu, then find the file with
-              the same length here (hover a length for the exact time).
-            </Notice>
+        <Section
+          step={4}
+          title="Titles on the disc"
+          description={
+            type === 'tv'
+              ? nasDescription({ show: target.data?.show ?? null, loading: target.loading, error: target.error, folder: plan?.folder ?? null })
+              : 'Click a title to check it: its frames, what it is, its name and its audio.'
+          }
+          actions={
+            <Button type="button" size="sm" variant="ghost" onClick={() => setOpened(opened.size ? new Set() : new Set(rows.map((r) => r.rel)))}>
+              {opened.size ? <ChevronsDownUp /> : <ChevronsUpDown />}
+              {opened.size ? 'Close all' : 'Open all'}
+            </Button>
+          }
+          data-titles
+          bodyClassName="flex flex-col gap-4 p-0 pb-4"
+        >
+          {(discViewerHint || type === 'tv') && (
+            <div className="flex flex-col gap-4 px-5 pt-4">
+              {discViewerHint && (
+                <Notice tone="info">
+                  Not sure which file is which? Put the disc back in the drive and open the{' '}
+                  <ExternalLink port={session.config.discViewerPort} label="disc viewer" className="text-current" />: pick an item in the disc's menu, then find the file with
+                  the same length here (hover a length for the exact time).
+                </Notice>
+              )}
+              {type === 'tv' && (
+                <SeasonSummary
+                  lines={seasonLines}
+                  season={season}
+                  tmdbCount={tmdbEpisodeList.length}
+                  loading={target.loading}
+                  error={target.error}
+                  onPick={(l) => {
+                    setOpened((o) => new Set([...o, ...l.incoming]))
+                    requestAnimationFrame(() => document.getElementById(`episode-${l.episode}`)?.scrollIntoView({ block: 'start', behavior: 'smooth' }))
+                  }}
+                />
+              )}
+            </div>
           )}
-          <Table>
+          <Table className="table-fixed">
+            <colgroup>
+              <col className="w-14" />
+              <col className={type === 'tv' ? 'w-32' : 'w-40'} />
+              <col className={type === 'tv' ? 'w-[20%]' : ''} />
+              {type === 'tv' && <col />}
+              <col className={type === 'tv' ? 'w-[30%]' : 'w-[45%]'} />
+            </colgroup>
             <TableHeader>
               <TableRow className="hover:bg-transparent">
-                <TableHead className="pl-5">Preview</TableHead>
-                <TableHead>File</TableHead>
-                <TableHead>Length</TableHead>
-                <TableHead>Size</TableHead>
-                <TableHead>What is it?</TableHead>
-                {type === 'tv' && <TableHead>Episode</TableHead>}
-                <TableHead className="w-full pr-5">Name</TableHead>
+                <TableHead />
+                {type === 'tv' ? (
+                  <>
+                    <TableHead>Episode</TableHead>
+                    <TableHead>{tmdbEpisodeList.length ? 'Name (TMDb)' : 'Name'}</TableHead>
+                    <TableHead>On the NAS</TableHead>
+                    <TableHead className="pr-5">From this disc</TableHead>
+                  </>
+                ) : (
+                  <>
+                    <TableHead>What is it?</TableHead>
+                    <TableHead>Name</TableHead>
+                    <TableHead className="pr-5">File</TableHead>
+                  </>
+                )}
               </TableRow>
             </TableHeader>
-            <TableBody>
-              {rows.map((r) => {
-                const epIndex = episodeRows.findIndex((e) => e.rel === r.rel)
-                const epNo = r.role === 'episode' ? episodeNumber(r) : 0
-                const saved = SAVED_ROLES.includes(r.role)
-                const list = tracks[r.rel]
-                const open = audioFor === r.rel && saved
-                const check = checkOf(r.rel)
-                const commentary = commentaryOf(r)
-                const trackCount = Array.isArray(list) ? list.length : (check?.tracks.length ?? null)
-                const onlyTrackIsCommentary = check?.tracks.length === 1 && check.tracks[0].commentary
-                const unwanted = !saved
-                return (
-                  <Fragment key={r.rel}>
-                    <TableRow className={cn('align-top', open && 'border-b-0 bg-muted/30', unwanted && 'text-muted-foreground')}>
-                      <TableCell className="pl-5">
-                        <div className={cn('flex gap-1.5 transition-opacity', unwanted && 'opacity-50 hover:opacity-100')}>
-                          {FRAMES.map((p, i) => (
-                            <button
-                              key={p}
-                              type="button"
-                              title="Show larger"
-                              className="cursor-zoom-in overflow-hidden rounded-md leading-none ring-primary ring-offset-2 ring-offset-card transition-all hover:ring-2 focus-visible:ring-2 focus-visible:outline-none"
-                              onClick={() => setZoom({ rel: r.rel, frame: i })}
-                            >
-                              <img className="aspect-video w-24 bg-black object-cover xl:w-32" loading="lazy" alt={`${r.rel}, frame ${i + 1}`} src={thumbUrl(rip.id, r, p)} />
-                            </button>
-                          ))}
-                          <button
-                            type="button"
-                            className="flex w-10 shrink-0 items-center justify-center rounded-md bg-muted text-foreground transition-colors hover:bg-primary hover:text-primary-foreground focus-visible:bg-primary focus-visible:text-primary-foreground focus-visible:outline-none"
-                            title="Watch this title"
-                            aria-label={`Watch ${r.rel}`}
-                            onClick={() => setWatch({ rel: r.rel, start: 0 })}
-                          >
-                            <Play className="size-4 fill-current" />
-                          </button>
-                        </div>
-                      </TableCell>
-                      <TableCell className="whitespace-normal">
-                        <Mono className="text-foreground">{r.rel}</Mono>
-                        {r.note && (
-                          <div className="mt-1 flex max-w-64 items-start gap-1 text-xs text-warning">
-                            <CircleAlert className="mt-0.5 size-3 shrink-0" aria-hidden />
-                            {r.note}
-                          </div>
-                        )}
-                      </TableCell>
-                      <TableCell className="tabular-nums" title={formatClock(r.length)}>
-                        {formatLength(r.length)}
-                      </TableCell>
-                      <TableCell className="text-muted-foreground tabular-nums">{formatSize(r.size)}</TableCell>
-                      <TableCell>
-                        <div className="flex flex-col items-start gap-1.5">
-                          <NativeSelect size="sm" aria-label={`What ${r.rel} is`} value={r.role} onChange={(e) => setRow(r.rel, { role: e.target.value as VideoRole })} className="min-w-40">
-                            {ROLE_OPTIONS[type].map((o) => (
-                              <NativeSelectOption key={o.value} value={o.value}>
-                                {o.label}
-                              </NativeSelectOption>
-                            ))}
-                          </NativeSelect>
-                          {r.role === 'extra' && (
-                            <NativeSelect
-                              size="sm"
-                              aria-label={`Bonus feature folder for ${r.rel}`}
-                              value={r.extraFolder}
-                              onChange={(e) => setRow(r.rel, { extraFolder: e.target.value as ExtraFolder })}
-                              className="min-w-40 font-mono text-xs"
-                            >
-                              {EXTRA_FOLDERS.map((f) => (
-                                <NativeSelectOption key={f} value={f}>
-                                  {f}/
-                                </NativeSelectOption>
-                              ))}
-                            </NativeSelect>
-                          )}
-                          {saved && (
-                            <Button
-                              type="button"
-                              size="xs"
-                              variant={r.audio ? 'secondary' : 'ghost'}
-                              className={cn('text-muted-foreground', r.audio && 'bg-accent text-accent-foreground')}
-                              aria-expanded={audioFor === r.rel}
-                              title="Choose which audio tracks the saved file keeps"
-                              onClick={() => toggleAudioList(r.rel)}
-                            >
-                              <AudioLines />
-                              {audioSummary(r.audio, trackCount, commentary)}
-                              <ChevronDown className={cn('transition-transform', audioFor === r.rel && 'rotate-180')} />
-                            </Button>
-                          )}
-                          {saved && checking === r.rel && (
-                            <span className="flex items-center gap-1.5 text-xs text-muted-foreground">
-                              <Spinner className="size-3" />
-                              Listening for commentaries…
-                            </span>
-                          )}
-                          {saved && commentary.length > 0 && (
-                            <span className="flex max-w-64 items-start gap-1 text-xs text-accent-foreground">
-                              <Headphones className="mt-0.5 size-3 shrink-0" aria-hidden />
-                              {commentary.length === 1 ? `Audio ${commentary[0] + 1} is a commentary` : `Audio ${commentary.map((t) => t + 1).join(', ')} are commentaries`}: saved as{' '}
-                              {commentary.length === 1 ? 'its own bonus feature' : 'bonus features of their own'}.
-                            </span>
-                          )}
-                          {saved && onlyTrackIsCommentary && (
-                            <span className="flex max-w-64 items-start gap-1 text-xs text-accent-foreground">
-                              <Headphones className="mt-0.5 size-3 shrink-0" aria-hidden />
-                              This title sounds like a commentary{r.role === 'extra' ? '' : ': save it as a bonus feature'}.
-                            </span>
-                          )}
-                        </div>
-                      </TableCell>
-                      {type === 'tv' && (
-                        <TableCell>
-                          {r.role === 'episode' && (
-                            <div className="flex items-center gap-1 tabular-nums">
-                              <span className="text-xs font-medium text-muted-foreground">S{String(season).padStart(2, '0')}E</span>
-                              <Input
-                                type="number"
-                                min={1}
-                                value={epNo}
-                                onChange={(e) => setRow(r.rel, { episode: Number(e.target.value) })}
-                                className="h-8 w-16 px-2"
-                                title="Episode number"
-                                aria-label={`Episode number of ${r.rel}`}
-                              />
-                              <Button size="icon-sm" variant="ghost" disabled={epIndex === 0} onClick={() => move(r.rel, -1)} title="Earlier episode" aria-label="Earlier episode">
-                                <ChevronUp />
-                              </Button>
-                              <Button
-                                size="icon-sm"
-                                variant="ghost"
-                                disabled={epIndex === episodeRows.length - 1}
-                                onClick={() => move(r.rel, 1)}
-                                title="Later episode"
-                                aria-label="Later episode"
-                              >
-                                <ChevronDown />
-                              </Button>
-                            </div>
-                          )}
-                        </TableCell>
-                      )}
-                      <TableCell className="pr-5">
-                        {(r.role === 'extra' || r.role === 'episode') && (
-                          <Input
-                            value={r.name}
-                            aria-label={`Name for ${r.rel}`}
-                            onChange={(e) => setRow(r.rel, { name: e.target.value, commentaryFor: undefined })} // a typed name is used as it is
-                            placeholder={r.role === 'episode' ? episodeNames[epNo] || 'Episode name' : (r.rel.split('/').pop() ?? '').replace(/\.[^.]+$/, '')}
-                            className="h-8 w-full min-w-80"
-                          />
-                        )}
-                      </TableCell>
-                    </TableRow>
-                    {open && (
-                      <TableRow className="bg-muted/30 hover:bg-muted/30">
-                        <TableCell colSpan={type === 'tv' ? 7 : 6} className="px-5 pt-0 pb-4 whitespace-normal">
-                          <div className="flex animate-in flex-col gap-3 rounded-lg border bg-card p-4 shadow-xs fade-in slide-in-from-top-1">
-                            <div className="flex flex-wrap items-center gap-2">
-                              <AudioLines className="size-4 text-primary" aria-hidden />
-                              <strong className="min-w-0 text-sm break-all">Audio tracks to keep in {r.rel}</strong>
-                              <span className="flex-1" />
-                              <Button type="button" size="sm" variant="outline" disabled={!r.audio && commentary.length === 0} onClick={() => setRow(r.rel, { audio: undefined, commentary: [] })}>
-                                Keep all
-                              </Button>
-                              <Button type="button" size="sm" onClick={() => setAudioFor(null)}>
-                                <Check />
-                                Done
-                              </Button>
-                            </div>
-                            {list === undefined && (
-                              <p className="flex items-center gap-2 text-sm text-muted-foreground">
-                                <Spinner />
-                                Reading the audio tracks…
-                              </p>
-                            )}
-                            {list === 'error' && (
-                              <div className="flex flex-wrap items-center gap-2">
-                                <ErrorText>Couldn't read this title's audio tracks.</ErrorText>
-                                <Button type="button" size="xs" variant="outline" onClick={() => loadTracks(r.rel)}>
-                                  Try again
-                                </Button>
-                              </div>
-                            )}
-                            {Array.isArray(list) && list.length === 0 && <p className="text-sm text-muted-foreground">This title has no audio tracks.</p>}
-                            {Array.isArray(list) && list.length > 0 && (
-                              <ul className="divide-y rounded-md border">
-                                {list.map((t) => {
-                                  const choice = trackChoice(r, t.index)
-                                  const found = check?.tracks.find((c) => c.track === t.index)
-                                  const verdict = found ? verdictText(found) : ''
-                                  return (
-                                    <li key={t.index} className={cn('flex flex-wrap items-center gap-2 px-3 py-2 transition-colors', choice === 'drop' ? 'bg-muted/50 text-muted-foreground' : 'bg-card')}>
-                                      <span className="min-w-0 flex-1 text-sm">
-                                        <span className="font-medium">Audio {t.index + 1}:</span> {t.label}
-                                        {verdict && (
-                                          <Badge variant={found?.commentary ? 'secondary' : 'outline'} className="ml-2 align-middle font-normal" title={found?.model?.evidence || undefined}>
-                                            {verdict}
-                                          </Badge>
-                                        )}
-                                      </span>
-                                      <Button type="button" size="xs" variant="ghost" title="Play this title with this audio track" onClick={() => setWatch({ rel: r.rel, start: 0, audio: t.index })}>
-                                        <Headphones />
-                                        Listen
-                                      </Button>
-                                      {list.length > 1 && (
-                                        <>
-                                          <NativeSelect
-                                            size="sm"
-                                            aria-label={`What to do with audio ${t.index + 1} of ${r.rel}`}
-                                            value={choice}
-                                            onChange={(e) => setTrack(r, t.index, e.target.value as TrackChoice, list.length)}
-                                          >
-                                            <NativeSelectOption value="keep">Keep in this file</NativeSelectOption>
-                                            {!fromLibrary && <NativeSelectOption value="commentary">Save on its own (commentary)</NativeSelectOption>}
-                                            <NativeSelectOption value="drop">Leave out</NativeSelectOption>
-                                          </NativeSelect>
-                                          <Button
-                                            type="button"
-                                            size="xs"
-                                            variant="outline"
-                                            disabled={r.audio?.length === 1 && r.audio[0] === t.index && commentary.length === 0}
-                                            onClick={() => setRow(r.rel, { audio: [t.index], commentary: [] })}
-                                          >
-                                            Only this one
-                                          </Button>
-                                        </>
-                                      )}
-                                    </li>
-                                  )
-                                })}
-                              </ul>
-                            )}
-                            {check?.modelError && <p className="text-xs text-warning">{check.modelError}</p>}
-                            <p className="text-xs text-muted-foreground">
-                              The saved file keeps the video, subtitles and chapters with only the tracks kept in it, and the first one plays by default.
-                              {!fromLibrary && ' A commentary saved on its own is a copy of the title with only that track, in its bonus-feature folder.'}{' '}
-                              Nothing is re-encoded, so it takes about as long as copying the file.
-                              {fromLibrary && ' The file on the NAS is rewritten: the other tracks are removed from it.'}
-                            </p>
-                          </div>
-                        </TableCell>
-                      </TableRow>
-                    )}
-                  </Fragment>
-                )
-              })}
-            </TableBody>
+            <TableBody>{tableRows}</TableBody>
           </Table>
-          {type === 'tv' && <p className="px-5 text-sm text-muted-foreground">Check the order against the episode list: disc order is usually, but not always, episode order.</p>}
+          {type === 'tv' && (
+            <div className="flex flex-col gap-3 px-5">
+              <ShowExtras show={target.data?.show ?? null} season={season} moves={plan?.moves ?? []} />
+              <p className="text-sm text-muted-foreground">Disc order is usually, but not always, episode order: check each title's frames against its episode.</p>
+            </div>
+          )}
         </Section>
-
-        {type === 'tv' && (
-          <NasPanel
-            show={target.data?.show ?? null}
-            loading={target.loading}
-            error={target.error}
-            season={season}
-            moves={plan?.moves ?? []}
-            tmdb={episodes.data ?? []}
-            folder={plan?.folder ?? null}
-          />
-        )}
 
         <Section step={5} title="Will be saved as" bodyClassName="flex flex-col gap-3">
           {preview.error && <ErrorText>{preview.error}</ErrorText>}
@@ -1010,7 +1369,7 @@ function VideoReview() {
                     const problem = clash ? 'same name as another title' : onNas ? 'already on the NAS' : null
                     return (
                       <div
-                        key={m.dest}
+                        key={`${m.rel}>${m.dest}`} // two titles can clash on one destination: that's what's marked here
                         data-problem={problem ?? undefined}
                         className={cn('-mx-1.5 flex flex-wrap items-baseline gap-x-2 rounded px-1.5', problem && 'bg-destructive/15')}
                       >

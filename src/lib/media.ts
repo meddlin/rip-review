@@ -80,6 +80,22 @@ export function parseEpisode(fileName: string) {
   return m ? { season: Number(m[1]), episode: Number(m[2]) } : null
 }
 
+/**
+ * A file name cut after its episode code and the " - " that follows, so a narrow column can shrink the
+ * show's name first: "Show - S01E17 - Name.mkv" -> ["Show - S01E17 - ", "Name.mkv"]. A multi-episode
+ * code stays whole ("S01E01-E02"). Null when there's no code or nothing after it. Plain loops rather
+ * than one regex, so no pattern can backtrack badly (the CI scan flags those).
+ */
+export function splitAtEpisode(fileName: string): [string, string] | null {
+  const code = /S\d{1,3}E\d{1,4}/i.exec(fileName)
+  if (!code) return null
+  let i = code.index + code[0].length
+  const moreEpisodes = () => /^-?E\d{1,4}/i.exec(fileName.slice(i))
+  for (let m = moreEpisodes(); m; m = moreEpisodes()) i += m[0].length
+  while (i < fileName.length && /[\s-]/.test(fileName[i])) i++
+  return i < fileName.length ? [fileName.slice(0, i), fileName.slice(i)] : null
+}
+
 export type RsyncProgress = { bytes: number; pct: number; rate: number | null }
 
 const BINARY_UNIT: Record<string, number> = { '': 1, K: 1024, M: 1024 ** 2, G: 1024 ** 3, T: 1024 ** 4 }
@@ -169,3 +185,19 @@ export function cleanName(text: string) {
 }
 
 export const pad = (n: number, width = 2) => String(n).padStart(width, '0')
+
+/**
+ * Each title's file name without the start they all share, for a compact list. ARM names every title of a
+ * disc "<disc label>_t00.mkv", so "Avatar- The Last Airbender Book Two- Earth Disc 3_t00.mkv" becomes
+ * "t00.mkv". The cut is after a separator, so whole words are kept, and short shared starts are left alone.
+ */
+export function shortTitleNames(rels: string[]): Map<string, string> {
+  const out = new Map(rels.map((r) => [r, r]))
+  if (rels.length < 2) return out
+  let shared = rels[0]
+  for (const r of rels) while (!r.startsWith(shared)) shared = shared.slice(0, -1)
+  const cut = Math.max(...['/', '_', ' ', '-', '.'].map((c) => shared.lastIndexOf(c))) + 1
+  if (cut < 8) return out
+  for (const r of rels) out.set(r, r.slice(cut))
+  return out
+}
