@@ -32,6 +32,13 @@ export async function scanMovies(): Promise<MovieEntry[]> {
   return out
 }
 
+/** Every file in a movie's folder, subtitles and artwork included, but not its subfolders. */
+export async function movieFolderFiles(name: string): Promise<string[]> {
+  const dir = path.join(config.moviesDir, name)
+  assertInside(config.moviesDir, dir)
+  return (await fs.readdir(dir, { withFileTypes: true })).filter((e) => e.isFile() && !e.name.startsWith('.')).map((e) => e.name).sort(naturalCompare)
+}
+
 export async function scanShows(): Promise<ShowEntry[]> {
   const out: ShowEntry[] = []
   for (const name of await dirs(config.tvDir)) {

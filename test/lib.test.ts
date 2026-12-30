@@ -116,7 +116,7 @@ describe('planVideoSave', () => {
     expect(p.reject).toEqual(['title_t07.mkv'])
   })
   it('adds a version label for a second copy', () => {
-    expect(planVideoSave({ ...movie, versionLabel: '4K' }).moves[0].dest).toBe('Heat (1995) [tmdbid-949]/Heat (1995) - 4K.mkv')
+    expect(planVideoSave({ ...movie, versionLabel: '4K' }).moves[0].dest).toBe('Heat (1995) [tmdbid-949]/Heat (1995) [tmdbid-949] - 4K.mkv')
   })
   it('needs exactly one main feature', () => {
     expect(planVideoSave({ ...movie, files: [{ rel: 'a.mkv', role: 'extra' }] }).errors).toContain('Choose exactly one main feature.')
@@ -194,7 +194,7 @@ describe('planVideoSave: second copy of a movie', () => {
       existingMovieFolder: 'Heat (1995) [tmdbid-949]',
       files: [{ rel: 'Heat (1995).mkv', role: 'main' }],
     })
-    expect(p.moves).toEqual([{ rel: 'Heat (1995).mkv', dest: 'Heat (1995) [tmdbid-949]/Heat (1995) - 4K.mkv' }])
+    expect(p.moves).toEqual([{ rel: 'Heat (1995).mkv', dest: 'Heat (1995) [tmdbid-949]/Heat (1995) [tmdbid-949] - 4K.mkv' }])
   })
 })
 
