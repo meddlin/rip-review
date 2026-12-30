@@ -167,8 +167,9 @@ host-setup:
 .kaniko:
   stage: image
   needs: []
-  timeout: 45m
-  # A download that stalls or fails: the layers already built are in the cache, so a retry is quick
+  # A build takes about 2 minutes. Downloads on this network sometimes hang, and only the timeout
+  # ends that; the retry then starts from the layers already in the cache.
+  timeout: 10m
   retry: 1
   image:
     # osscontainertools/kaniko v1.29.3, the maintained Kaniko fork. The -debug variant has the
