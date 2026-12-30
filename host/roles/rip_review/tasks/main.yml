@@ -78,6 +78,8 @@
     state: "{{ item.state | default('present') }}"
   loop:
     - { key: RIP_REVIEW_VERSION, value: "{{ rip_review_version }}" }
+    - { key: RIP_REVIEW_IMAGE, value: "{{ rip_review_image }}" }
+    - { key: DISC_VIEWER_IMAGE, value: "{{ disc_viewer_image }}" }
     - { key: RIP_REVIEW_PORT, value: "{{ rip_review_port }}" }
     - { key: APP_PASSWORD, value: "'{{ app_password }}'" }
     - { key: TMDB_API_KEY, value: "'{{ tmdb_api_key }}'" }
@@ -103,6 +105,15 @@
     label: "{{ item.key }}"
   no_log: "{{ item.key in ['APP_PASSWORD', 'TMDB_API_KEY'] }}"
   register: rip_review_env
+
+# Saved in root's Docker config, so `sudo docker compose pull` on the VM works too.
+- name: Log in to the image registry
+  community.docker.docker_login:
+    registry_url: "{{ rip_review_image.split('/')[0] }}"
+    username: "{{ registry_username }}"
+    password: "{{ registry_password }}"
+  no_log: true
+  when: registry_username | length > 0
 
 - name: Start rip-review{{ ' and ' + (rip_review_profiles | join(', ')) if rip_review_profiles else '' }}
   community.docker.docker_compose_v2:

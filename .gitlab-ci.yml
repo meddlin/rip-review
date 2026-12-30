@@ -1,19 +1,27 @@
-# GitLab CI (gitlab.tail08e983.ts.net/meddlin/rip-review). Runs on every merge request and every
-# push to main:
-#   opengrep - static analysis with Opengrep and the security rules of opengrep-rules for
-#              JavaScript, TypeScript, Dockerfile, Bash and docker-compose; fails on any finding
-#   build    - npm ci, npm run build, npm run typecheck
-# GitHub Actions (.github/workflows/build.yml) still runs the full test suite and publishes the
-# images when the push mirror (docs/gitlab.md) pushes main to GitHub.
+# GitLab CI (gitlab.tail08e983.ts.net/meddlin/rip-review). Runs on every merge request, every push to
+# main and every version tag:
+#   opengrep    - static analysis with Opengrep and the security rules of opengrep-rules for
+#                 JavaScript, TypeScript, Dockerfile, Bash and docker-compose; fails on any finding
+#   build       - npm ci, npm run build, npm run typecheck
+#   unit-tests, integration, e2e - the three test suites
+#   host-setup  - shellcheck and ansible-lint, when host/ or the disc viewer's scripts change
+#   app-image, disc-viewer-image - build the images and push them to this project's container registry,
+#                 as :<commit sha> (main and tags) or :mr-<number> (merge requests)
+#   check-image, check-disc-viewer - run the images just pushed: their tools, and their web pages
+#   publish     - main: tags both images :latest. Version tag v1.2.3: tags them :1.2.3
+# How it fits together, and how the VM pulls the images: docs/gitlab.md
 #
 # Jobs run in containers on the GitLab server's Docker runner (gitlab-server-docker, linux amd64,
-# tags: linux, docker).
+# tags: linux, docker). It isn't privileged, so Kaniko builds the images, not Docker.
 
 workflow:
   # Merge request pipelines for MRs, branch pipelines for main and tags, and no duplicate branch
   # pipeline for a branch that has an open MR.
   rules:
     - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+      variables:
+        # One tag per merge request, replaced by each push to it
+        IMAGE_TAG: mr-$CI_MERGE_REQUEST_IID
     - if: $CI_COMMIT_BRANCH && $CI_OPEN_MERGE_REQUESTS
       when: never
     - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
@@ -21,13 +29,30 @@ workflow:
   auto_cancel:
     on_new_commit: interruptible
 
+variables:
+  IMAGE_TAG: $CI_COMMIT_SHA
+  # GitLab only lets a project push images under its own path, hence .../rip-review/disc-viewer
+  APP_IMAGE: $CI_REGISTRY_IMAGE
+  DISC_VIEWER_IMAGE: $CI_REGISTRY_IMAGE/disc-viewer
+
 default:
   # The Node major the GitHub Actions checks use. The full (non-slim) image has git and curl.
   image: node:24-trixie
   tags: [linux, docker]
   interruptible: true
 
-stages: [scan, build]
+stages: [scan, build, image, check, publish]
+
+# npm's download cache, shared by the jobs that install the packages
+.npm:
+  stage: build
+  # Doesn't wait for the scan, so an opengrep failure still shows whether it builds
+  needs: []
+  timeout: 20m
+  cache:
+    key:
+      files: [package-lock.json]
+    paths: [.npm/]
 
 opengrep:
   stage: scan
@@ -83,17 +108,221 @@ opengrep:
       sast: gl-sast-report.json
 
 build:
-  stage: build
-  # Doesn't wait for the scan, so an opengrep failure still shows whether it builds
-  needs: []
-  timeout: 20m
-  cache:
-    key:
-      files: [package-lock.json]
-    paths: [.npm/]
+  extends: .npm
   script:
     - node --version
     - npm ci --cache .npm --prefer-offline
     # The build generates src/routeTree.gen.ts, which the type check needs.
     - npm run build
     - npm run typecheck
+
+unit-tests:
+  extends: .npm
+  script:
+    - npm ci --cache .npm --prefer-offline
+    - npm test
+
+# Builds the app, then runs it with a temporary state folder and calls it like the browser does.
+# The tests use ffmpeg to make and stream a short video, and rsync to save files.
+integration:
+  extends: .npm
+  script:
+    - apt-get update -qq && apt-get install -y -qq --no-install-recommends ffmpeg rsync >/dev/null
+    - npm ci --cache .npm --prefer-offline
+    # As a normal user, like the app on the VM: a test makes a folder read-only, which root ignores
+    - chown -R node:node .
+    - runuser -u node -- env HOME=/home/node npm run test:integration
+
+e2e:
+  extends: .npm
+  script:
+    - npm ci --cache .npm --prefer-offline
+    # Chromium (the version @playwright/test expects) and the system libraries it needs
+    - npx playwright install --with-deps chromium
+    - npm run test:e2e
+  artifacts:
+    # Screenshots and traces of failed tests; open a trace with `npx playwright show-trace trace.zip`
+    when: on_failure
+    expire_in: 14 days
+    paths: [test-results/]
+
+host-setup:
+  stage: build
+  needs: []
+  image: python:3.13-trixie
+  timeout: 20m
+  rules:
+    - changes: [host/**/*, disc-viewer/rootfs/**/*, .gitlab-ci.yml]
+  script:
+    - apt-get update -qq && apt-get install -y -qq --no-install-recommends shellcheck >/dev/null
+    - shellcheck host/setup.sh
+    - shellcheck -s sh disc-viewer/rootfs/startapp.sh disc-viewer/rootfs/usr/local/bin/disc-watcher
+    # The `ansible` package includes the collections in host/requirements.yml, so this doesn't
+    # depend on Ansible Galaxy being up.
+    - pip install --quiet --root-user-action=ignore ansible ansible-lint
+    - cd host && ansible-lint --offline
+
+# --- Images ---------------------------------------------------------------------------------------
+
+.kaniko:
+  stage: image
+  needs: []
+  timeout: 45m
+  # A download that stalls or fails: the layers already built are in the cache, so a retry is quick
+  retry: 1
+  image:
+    # osscontainertools/kaniko v1.29.3, the maintained Kaniko fork. The -debug variant has the
+    # busybox shell GitLab needs to run the script.
+    name: ghcr.io/osscontainertools/kaniko:v1.29.3-debug@sha256:b9229ece04c20943b9e18b01d7d9872ad65dcc633681a5109022f65b545c02a9
+    entrypoint: [""]
+  script:
+    - mkdir -p /kaniko/.docker
+    - printf '{"auths":{"%s":{"username":"%s","password":"%s"}}}' "$CI_REGISTRY" "$CI_REGISTRY_USER" "$CI_REGISTRY_PASSWORD" > /kaniko/.docker/config.json
+    # The layers are cached in the registry, so the slow apt and beets ones are rebuilt only when
+    # the Dockerfile changes, or after two weeks (which picks up Debian's security updates).
+    - /kaniko/executor
+      --context "$CI_PROJECT_DIR/$CONTEXT"
+      --dockerfile "$CI_PROJECT_DIR/$CONTEXT/Dockerfile"
+      --destination "$IMAGE:$IMAGE_TAG"
+      --cache=true --cache-repo "$CI_REGISTRY_IMAGE/cache" --cache-ttl 336h
+      --label "org.opencontainers.image.revision=$CI_COMMIT_SHA"
+      --label "org.opencontainers.image.source=$CI_PROJECT_URL"
+
+app-image:
+  extends: .kaniko
+  variables:
+    CONTEXT: .
+    IMAGE: $APP_IMAGE
+
+disc-viewer-image:
+  extends: .kaniko
+  variables:
+    CONTEXT: disc-viewer
+    IMAGE: $DISC_VIEWER_IMAGE
+  # Always on main and tags: the VM runs both images at the same tag (RIP_REVIEW_VERSION)
+  rules: &disc-viewer-rules
+    - if: $CI_PIPELINE_SOURCE != "merge_request_event"
+    - changes: [disc-viewer/**/*, .gitlab-ci.yml]
+
+# Runs in the image that was just pushed, with a second copy of it started as the VM would.
+check-image:
+  stage: check
+  needs: [app-image]
+  timeout: 10m
+  image:
+    name: $APP_IMAGE:$IMAGE_TAG
+    entrypoint: [""]
+  services:
+    - name: $APP_IMAGE:$IMAGE_TAG
+      alias: rip-review
+  variables:
+    GIT_STRATEGY: none
+    # The service's settings
+    APP_PASSWORD: ci
+    REQUIRE_NETWORK_MOUNT: "false"
+  script:
+    # The tools the server shells out to
+    - |
+      set -eux
+      node --version
+      beet version
+      ffprobe -version | head -n1
+      ffmpeg -version | head -n1
+      # The in-browser preview (src/server/preview.ts) needs these
+      ffmpeg -hide_banner -encoders | grep libx264
+      for f in zscale tonemap bwdif; do ffmpeg -hide_banner -filters | grep " $f "; done
+      fpcalc -version
+      rsync --version | head -n1
+      findmnt --version
+      review-rips status
+    # The app starts and serves its login page (the image has no curl)
+    - |
+      node -e '
+        const page = async () => {
+          for (let i = 0; i < 30; i++) {
+            try { const r = await fetch("http://rip-review:3000/login"); if (r.ok) return await r.text() } catch {}
+            await new Promise((r) => setTimeout(r, 1000))
+          }
+          return ""
+        }
+        page().then((html) => {
+          const ok = html.includes("Sign in")
+          console.log(ok ? "The app started and served /login." : "The app did not serve its login page within 30 seconds.")
+          process.exit(ok ? 0 : 1)
+        })'
+
+check-disc-viewer:
+  stage: check
+  needs: [disc-viewer-image]
+  timeout: 10m
+  image:
+    name: $DISC_VIEWER_IMAGE:$IMAGE_TAG
+    entrypoint: [""]
+  services:
+    # No drive on the runner: the viewer still starts, and says the drive is missing
+    - name: $DISC_VIEWER_IMAGE:$IMAGE_TAG
+      alias: disc-viewer
+  variables:
+    GIT_STRATEGY: none
+  rules: *disc-viewer-rules
+  script:
+    # VLC can open DVDs and Blu-rays with menus. As a normal user: VLC refuses to run as root.
+    - |
+      setpriv --reuid=1000 --regid=1000 --clear-groups env HOME=/tmp sh -euxc '
+        vlc --version 2>/dev/null | head -n1
+        vlc --list 2>/dev/null > /tmp/modules
+        # DVD menus (libdvdnav) and decryption (libdvdcss)
+        grep -w dvdnav /tmp/modules
+        ldconfig -p | grep libdvdcss.so.2
+        # Blu-ray menus (libbluray, with Java for BD-J) and decryption (libaacs)
+        grep -w libbluray /tmp/modules
+        # the control socket disc-watcher uses
+        grep -w oldrc /tmp/modules
+        ls /usr/share/java/libbluray-j2se-*.jar
+        "$JAVA_HOME/bin/java" -version
+        # the X11 graphics library of Java, which BD-J menus need on a display (headless Java lacks it)
+        ls "$JAVA_HOME"/lib/libawt_xawt.so
+        # OpenGL drawn on the CPU, for the OpenGL video output (vout gl) on a display with no GPU
+        grep -w gl /tmp/modules
+        ls /usr/lib/*/dri/swrast_dri.so
+        ldconfig -p | grep libaacs.so.0
+        for c in bd_info blkid nc; do command -v "$c"; done
+      '
+    - |
+      for _ in $(seq 60); do
+        curl -fs http://disc-viewer:5800/ -o /tmp/page.html && break
+        sleep 1
+      done
+      grep -qi 'Disc viewer' /tmp/page.html || { echo "The disc viewer did not serve its page within 60 seconds."; exit 1; }
+      echo "The disc viewer started and its page loads."
+
+# Runs only when every check passed. Retagging copies nothing: the image that passed is the one that's released.
+publish:
+  stage: publish
+  needs:
+    - opengrep
+    - build
+    - unit-tests
+    - integration
+    - e2e
+    - job: host-setup
+      optional: true   # runs only when its files change
+    - check-image
+    - check-disc-viewer
+  rules:
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
+      variables: { RELEASE_TAG: latest }
+    - if: $CI_COMMIT_TAG =~ /^v\d/
+  interruptible: false
+  resource_group: publish
+  image:
+    name: gcr.io/go-containerregistry/crane:debug@sha256:e78770b31258a3846f878036d9c1f63fbe4c871f9f56990bf77fd95c013e3c1b
+    entrypoint: [""]
+  variables:
+    GIT_STRATEGY: none
+  script:
+    - echo "$CI_REGISTRY_PASSWORD" | crane auth login "$CI_REGISTRY" -u "$CI_REGISTRY_USER" --password-stdin
+    - tag="${RELEASE_TAG:-${CI_COMMIT_TAG#v}}"
+    - crane tag "$APP_IMAGE:$IMAGE_TAG" "$tag"
+    - crane tag "$DISC_VIEWER_IMAGE:$IMAGE_TAG" "$tag"
+    - echo "Published $APP_IMAGE:$tag and $DISC_VIEWER_IMAGE:$tag ($CI_COMMIT_SHORT_SHA)"

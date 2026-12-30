@@ -28,6 +28,12 @@ nas_password: ""
 # Image tag: latest (newest build of main; re-running setup.sh updates to it), or a release
 # such as 0.2.0, or a commit SHA.
 rip_review_version: latest
+# Where the images come from. Uncomment to pull them from the GitLab project's private registry
+# instead of GitHub's: see docs/gitlab.md, "Pulling the images on the VM".
+# rip_review_image: gitlab.example:5050/you/rip-review
+# disc_viewer_image: gitlab.example:5050/you/rip-review/disc-viewer
+# registry_username: ""   # a deploy token with only the read_registry scope
+# registry_password: ""
 # Sign-in password for the web app. Empty = no sign-in (anyone on your network can use it).
 app_password: ""
 # TMDb API key (free: https://www.themoviedb.org/settings/api). rip-review uses it for title

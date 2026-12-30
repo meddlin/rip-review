@@ -10,6 +10,10 @@ nas_shares: {}
 nas_username: ""
 nas_password: ""
 rip_review_version: latest
+rip_review_image: ghcr.io/meddlin/rip-review
+disc_viewer_image: ghcr.io/meddlin/rip-review-disc-viewer
+registry_username: ""          # empty = the registry needs no login
+registry_password: ""
 app_password: ""
 tmdb_api_key: ""
 musicbrainz_contact: ""
