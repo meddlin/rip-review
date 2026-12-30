@@ -207,7 +207,7 @@ host-setup:
       --context "$CI_PROJECT_DIR/$CONTEXT"
       --dockerfile "$CI_PROJECT_DIR/$CONTEXT/Dockerfile"
       --destination "$IMAGE:$IMAGE_TAG"
-      --registry-map "index.docker.io=$CI_REGISTRY_IMAGE/mirror"
+      --registry-map "index.docker.io=$CI_REGISTRY_IMAGE"
       --cache=true --cache-repo "$CI_REGISTRY_IMAGE/cache" --cache-ttl 336h
       --label "org.opencontainers.image.revision=$CI_COMMIT_SHA"
       --label "org.opencontainers.image.source=$CI_PROJECT_URL"
@@ -341,10 +341,11 @@ mirror-images:
     - |
       set -eu
       for image in $(sed -n 's/^FROM \([^ ]*\).*/\1/p' Dockerfile disc-viewer/Dockerfile | sort -u); do
-        # Docker Hub's own images are under library/
+        # Docker Hub's own images are under library/. GitLab allows only two levels below the
+        # project, so there's no room for a folder of their own.
         case "$image" in */*) path="$image" ;; *) path="library/$image" ;; esac
         echo "Copying $image"
-        crane copy --platform linux/amd64 "$image" "$CI_REGISTRY_IMAGE/mirror/$path"
+        crane copy --platform linux/amd64 "$image" "$CI_REGISTRY_IMAGE/$path"
       done
 
 # Runs only when every check passed. Retagging copies nothing: the image that passed is the one that's released.

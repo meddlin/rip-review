@@ -70,7 +70,7 @@ They're in the project's registry (**Deploy → Container registry**):
 | `gitlab.tail08e983.ts.net:5050/meddlin/rip-review` | `latest`, `0.2.0`…, the full commit SHA of every build of `main`, `mr-<number>` |
 | `gitlab.tail08e983.ts.net:5050/meddlin/rip-review/disc-viewer` | the same |
 | `gitlab.tail08e983.ts.net:5050/meddlin/rip-review/cache` | Kaniko's cached layers. Safe to delete; the next build is slower. |
-| `gitlab.tail08e983.ts.net:5050/meddlin/rip-review/mirror/…` | Copies of the base images. Safe to delete; builds then use Docker Hub until the next `main` pipeline copies them again. |
+| `gitlab.tail08e983.ts.net:5050/meddlin/rip-review/library/…` and `…/jlesage/…` | Copies of the base images, under their Docker Hub names. Safe to delete; builds then use Docker Hub until the next `main` pipeline copies them again. |
 
 A commit SHA tag exists as soon as the image is built, before its checks. Only `latest` and version
 tags are known to have passed.
