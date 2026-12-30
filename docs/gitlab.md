@@ -21,7 +21,8 @@ to GHCR when it passes, for anyone using the public images.
 | `host-setup` | `shellcheck` and `ansible-lint` on `host/`. Runs only when `host/`, the disc viewer's scripts or the CI file change. |
 | `app-image`, `disc-viewer-image` | Build the two images with [Kaniko](https://github.com/osscontainertools/kaniko) and push them to the registry. On a merge request, the disc viewer is built only when it changes. |
 | `check-image`, `check-disc-viewer` | Run the images just pushed: the tools the app needs are there, and the web page loads. |
-| `publish` | On `main`, tags both images `latest`; on a tag such as `v0.2.0`, tags them `0.2.0`. Runs only when every other job passed. |
+| `mirror-images` | On `main`, copies the Dockerfiles' base images (such as `node:26-trixie-slim`) from Docker Hub into the registry, for the next builds. Nothing waits for it. |
+| `publish` | On `main`, tags both images `latest`; on a tag such as `v0.2.0`, tags them `0.2.0`. Runs only when every other job passed, except `mirror-images`. |
 
 The project only lets an MR merge after its pipeline passes. Auto DevOps is off, so a branch without
 `.gitlab-ci.yml` runs no pipeline.
@@ -56,6 +57,10 @@ so the opengrep job sets `LANG`/`LC_ALL` to `C.UTF-8`. Without it, opengrep cras
 The runner isn't privileged, so jobs can't run Docker. Kaniko builds images without it, and the checks
 use the finished image as the job's own container and as a service next to it.
 
+Downloads from outside sometimes hang on this network. So base images are mirrored in the registry,
+Chromium and the npm and pip packages are kept in the runner's cache, and a job whose download hangs is
+stopped by a short timeout and run once more.
+
 ## The images
 
 They're in the project's registry (**Deploy → Container registry**):
@@ -65,6 +70,7 @@ They're in the project's registry (**Deploy → Container registry**):
 | `gitlab.tail08e983.ts.net:5050/meddlin/rip-review` | `latest`, `0.2.0`…, the full commit SHA of every build of `main`, `mr-<number>` |
 | `gitlab.tail08e983.ts.net:5050/meddlin/rip-review/disc-viewer` | the same |
 | `gitlab.tail08e983.ts.net:5050/meddlin/rip-review/cache` | Kaniko's cached layers. Safe to delete; the next build is slower. |
+| `gitlab.tail08e983.ts.net:5050/meddlin/rip-review/mirror/…` | Copies of the base images. Safe to delete; builds then use Docker Hub until the next `main` pipeline copies them again. |
 
 A commit SHA tag exists as soon as the image is built, before its checks. Only `latest` and version
 tags are known to have passed.
