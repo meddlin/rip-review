@@ -40,6 +40,12 @@ default:
   image: node:24-trixie
   tags: [linux, docker]
   interruptible: true
+  # Downloads on this network sometimes hang, and only a job's timeout ends that. So the timeouts are
+  # short (the jobs take under 2 minutes), and a job that timed out runs once more. A failed test
+  # doesn't: it would hide a flaky one.
+  retry:
+    max: 1
+    when: [job_execution_timeout, runner_system_failure]
 
 stages: [scan, build, image, check, publish]
 
@@ -48,7 +54,7 @@ stages: [scan, build, image, check, publish]
   stage: build
   # Doesn't wait for the scan, so an opengrep failure still shows whether it builds
   needs: []
-  timeout: 20m
+  timeout: 5m
   cache:
     key:
       files: [package-lock.json]
@@ -56,7 +62,7 @@ stages: [scan, build, image, check, publish]
 
 opengrep:
   stage: scan
-  timeout: 15m
+  timeout: 5m
   variables:
     # From the shared mirror in meddlin/ci-tools (its README lists the versions and sha256s).
     # Bump all three together. From v2.0 the asset is opengrep_linux_x86.
@@ -150,7 +156,7 @@ host-setup:
   stage: build
   needs: []
   image: python:3.13-trixie
-  timeout: 20m
+  timeout: 5m
   rules:
     - changes: [host/**/*, disc-viewer/rootfs/**/*, .gitlab-ci.yml]
   script:
@@ -167,9 +173,8 @@ host-setup:
 .kaniko:
   stage: image
   needs: []
-  # A build takes about 2 minutes. Downloads on this network sometimes hang, and only the timeout
-  # ends that; the retry then starts from the layers already in the cache.
   timeout: 10m
+  # After any failure, such as a download that broke off: the retry starts from the cached layers
   retry: 1
   image:
     # osscontainertools/kaniko v1.29.3, the maintained Kaniko fork. The -debug variant has the
