@@ -221,18 +221,19 @@ check-image:
     APP_PASSWORD: ci
     REQUIRE_NETWORK_MOUNT: "false"
   script:
-    # The tools the server shells out to
+    # The tools the server shells out to. GitLab runs this with pipefail, so `sed -n 1p` and not
+    # `head -n1`, which stops reading early and can make the command before it fail.
     - |
       set -eux
       node --version
       beet version
-      ffprobe -version | head -n1
-      ffmpeg -version | head -n1
+      ffprobe -version | sed -n 1p
+      ffmpeg -version | sed -n 1p
       # The in-browser preview (src/server/preview.ts) needs these
       ffmpeg -hide_banner -encoders | grep libx264
       for f in zscale tonemap bwdif; do ffmpeg -hide_banner -filters | grep " $f "; done
       fpcalc -version
-      rsync --version | head -n1
+      rsync --version | sed -n 1p
       findmnt --version
       review-rips status
     # The app starts and serves its login page (the image has no curl)
