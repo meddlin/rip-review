@@ -329,7 +329,7 @@ describe('moveKeepingAudio', () => {
 })
 
 describe('reorganizeInPlace', () => {
-  const plan = (folder: string, moves: [string, string][], reject: string[] = []): VideoPlan => ({ folder, moves: moves.map(([rel, dest]) => ({ rel, dest })), reject, errors: [] })
+  const plan = (folder: string, moves: [string, string][], reject: string[] = []): VideoPlan => ({ folder, moves: moves.map(([rel, dest]) => ({ rel, dest })), reject, errors: [], warnings: [], renames: [] })
   const tree = async (dir: string): Promise<string[]> => {
     const out: string[] = []
     for (const e of await fs.readdir(dir, { withFileTypes: true })) {

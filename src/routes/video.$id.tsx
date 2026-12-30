@@ -38,6 +38,7 @@ import { sameEpisodeName, seasonOverview, type EpisodeLine } from '~/lib/nas'
 import { isConfident, type DiscMatch } from '~/lib/discdb'
 import { clashingDests, destKey, type PlanFile } from '~/lib/plan'
 import { cn } from '~/lib/utils'
+import { partInDiscLabel, unlabelledCopies, versionOf } from '~/lib/versions'
 import { VideoPlayer, darkButton } from '~/components/VideoPlayer'
 import { EpisodeChip, nasDescription, SeasonSummary, ShowExtras } from '~/components/NasSeason'
 import { checkAudio, checkVideoTarget, discdbLookup, getVideoRip, previewVideoSave, rejectRip, saveVideo, tmdbEpisodes, tmdbSearch } from '~/server/fns'
@@ -286,6 +287,8 @@ function VideoReview() {
   const [poster, setPoster] = useState<string | null>(null)
   const [includeTmdbId, setIncludeTmdbId] = useState(true)
   const [versionLabel, setVersionLabel] = useState('')
+  const [part, setPart] = useState<number | null>(null) // a movie split over several discs: which part this is
+  const [existingLabel, setExistingLabel] = useState('') // for the copy on the NAS that has no version label
   const [keepSeparate, setKeepSeparate] = useState(false)
   const [rows, setRows] = useState<Row[]>(() => initialRows(rip, rip.type))
   const [season, setSeason] = useState(1)
@@ -425,6 +428,8 @@ function VideoReview() {
     tmdbId,
     includeTmdbId,
     versionLabel,
+    part,
+    existingLabel,
     season,
     firstEpisode: first,
     episodeNames,
@@ -522,7 +527,12 @@ function VideoReview() {
   // A movie that looks like one already on the NAS needs an explicit choice before saving
   const longest = Math.max(0, ...rows.map((r) => r.length ?? 0))
   const shortMain = type === 'movie' && longest > 0 && longest < 40 * 60 ? longest : 0
-  const dupeUnresolved = type === 'movie' && dupes.length > 0 && !versionLabel.trim() && !keepSeparate
+  const dupeUnresolved = type === 'movie' && dupes.length > 0 && !versionLabel.trim() && !part && !keepSeparate
+  // The copy on the NAS that a version label or part is saved next to, when it has no label of its own
+  const unlabelled = type === 'movie' && dupes[0] && (versionLabel.trim() || part) ? unlabelledCopies(dupes[0].files, dupes[0].name) : []
+  const discPart = type === 'movie' && !fromLibrary ? partInDiscLabel(rip.label) : null
+  // Reviewing files one movie folder holds: this page files a single main feature
+  const severalVersions = fromLibrary && type === 'movie' && rip.files.filter((f) => !f.rel.includes('/') && versionOf(f.rel, rip.name)).length > 1
   const canSave = !!plan && !plan.errors.length && !preview.data?.conflicts.length && !preview.data?.problems.length && !busy && !dupeUnresolved
 
   const status: { tone: 'ok' | 'bad' | 'wait' | 'warn'; text: string } = busy === 'save'
@@ -1057,6 +1067,11 @@ function VideoReview() {
       />
 
       <div className="flex flex-col gap-5">
+        {severalVersions && (
+          <Notice tone="warn" title="This folder holds several versions or parts of the movie">
+            This page files one main feature: the others would be moved out of Jellyfin's version list. To change the movie's name, use Edit on the Library page instead.
+          </Notice>
+        )}
         {shortMain > 0 && (
           <Notice tone="warn" title="The main feature is under 40 minutes">
             The longest title in this rip is {Math.round(shortMain / 60)} min, so the film itself may be missing. Check ARM's working folders on the Queue page for the rest of
@@ -1079,7 +1094,7 @@ function VideoReview() {
             </ul>
             <p className="mt-2">
               {type === 'movie'
-                ? `Reject this rip if it's the same disc. To keep both, give it a version label (e.g. "4K" or "Director's Cut"): it's saved next to the existing copy and Jellyfin shows both versions.`
+                ? `Reject this rip if it's the same disc. To keep both, give it a version label (e.g. "4K" or "Director's Cut"): it's saved next to the existing copy and Jellyfin shows both as versions of one movie. If it's another disc of the same movie, choose its part under "Split over discs".`
                 : `Reject this rip if you've already saved this disc. Otherwise check the season and episode numbers below; nothing on the NAS is overwritten.`}
             </p>
             {type === 'movie' && dupes.length > 0 && (
@@ -1108,7 +1123,36 @@ function VideoReview() {
                       <Input value={versionLabel} onChange={(e) => setVersionLabel(e.target.value)} placeholder="4K, Director's Cut" />
                     </Field>
                   )}
+                  {type === 'movie' && (
+                    <Field label="Split over discs" className="w-36">
+                      <NativeSelect value={part ?? ''} onChange={(e) => setPart(Number(e.target.value) || null)}>
+                        <NativeSelectOption value="">Whole movie</NativeSelectOption>
+                        {[1, 2, 3, 4].map((n) => (
+                          <NativeSelectOption key={n} value={n}>
+                            Part {n}
+                          </NativeSelectOption>
+                        ))}
+                      </NativeSelect>
+                    </Field>
+                  )}
                 </div>
+                {discPart !== null && part === null && (
+                  <p className="text-xs text-muted-foreground">
+                    The disc label ends in part {discPart}. If the movie itself is split over several discs, choose this disc's part above.
+                  </p>
+                )}
+                {unlabelled.length > 0 && (
+                  <Field
+                    label={`Label for the copy on the NAS${part ? '' : ' (optional)'}`}
+                    hint={
+                      part
+                        ? `${unlabelled.join(', ')} is renamed with it. Without a label on that copy, Jellyfin plays only the first part of this one.`
+                        : `${unlabelled.join(', ')} is renamed with it, so Jellyfin's version list shows a name for both.`
+                    }
+                  >
+                    <Input value={existingLabel} onChange={(e) => setExistingLabel(e.target.value)} placeholder="Theatrical" />
+                  </Field>
+                )}
                 <CheckField checked={includeTmdbId} onChange={(e) => setIncludeTmdbId(e.target.checked)}>
                   Add [tmdbid-…] to the folder name{' '}
                   <span className="text-muted-foreground">{tmdbId ? `(${tmdbId})` : '(pick a TMDb match)'}</span>
@@ -1361,6 +1405,11 @@ function VideoReview() {
                 </Notice>
               ))}
               {preview.data!.conflicts.length > 0 && <Notice tone="bad">Already on the NAS (nothing will be overwritten): {preview.data!.conflicts.join(', ')}</Notice>}
+              {plan.warnings.map((w) => (
+                <Notice key={w} tone="warn">
+                  {w}
+                </Notice>
+              ))}
               {plan.moves.length > 0 && (
                 <div className="space-y-0.5 overflow-x-auto rounded-lg border bg-muted/50 p-3 font-mono text-[0.8rem] leading-relaxed">
                   {plan.moves.map((m) => {
@@ -1392,6 +1441,20 @@ function VideoReview() {
                       </div>
                     )
                   })}
+                </div>
+              )}
+              {plan.renames.length > 0 && (
+                <div className="flex flex-col gap-1 text-sm text-muted-foreground">
+                  <p>Renamed on the NAS, in {plan.folder}/, so Jellyfin lists every version under one movie:</p>
+                  <div className="space-y-0.5 rounded-lg border bg-muted/50 p-3 font-mono text-[0.8rem] leading-relaxed">
+                    {plan.renames.map((r) => (
+                      <div key={r.from} className="flex flex-wrap items-baseline gap-x-2">
+                        <span className="break-all">{r.from}</span>
+                        <ArrowRight className="size-3.5 shrink-0 self-center text-primary" aria-label="to" />
+                        <span className="font-medium break-all text-foreground">{r.to}</span>
+                      </div>
+                    ))}
+                  </div>
                 </div>
               )}
               {plan.reject.length > 0 && (

@@ -1,6 +1,7 @@
 // Works out exactly where every file of a reviewed rip goes. Pure, so the UI can show
 // a preview and the server can execute the same plan. Unit-tested.
 import { cleanName, folderName, pad, type ExtraFolder, type VideoRole } from './media'
+import { alignVersions, isVideo, splitPart, unlabelledCopies, versionOf, type FileRename } from './versions'
 
 export type PlanFile = {
   rel: string // path inside the rip folder, e.g. "extras/title_t03.mkv"
@@ -26,8 +27,11 @@ export type VideoSaveInput = {
   includeTmdbId: boolean
   files: PlanFile[]
   // movie
-  versionLabel?: string // e.g. "4K": saved as "Heat (1995) - 4K.mkv" next to an existing copy
-  existingMovieFolder?: string | null // with a version label: the folder of the copy already on the NAS
+  versionLabel?: string // e.g. "4K": saved as "<folder name> - 4K.mkv" next to an existing copy
+  part?: number | null // a movie split over several discs: this disc's part, saved as "<folder name> - 4K - part1.mkv"
+  existingMovieFolder?: string | null // with a version label or part: the folder of the copy already on the NAS
+  existingFiles?: string[] // the files in that folder (not its subfolders)
+  existingLabel?: string // a version label for the copy there that has none
   // tv
   season?: number
   firstEpisode?: number
@@ -38,7 +42,8 @@ export type VideoSaveInput = {
 // dest is relative to the movies/tv root. With audio, the saved file keeps only those audio tracks (sorted).
 // A copy (a commentary saved on its own) is written from rel without moving it: copies go before rel's own move.
 export type PlannedMove = { rel: string; dest: string; audio?: number[]; copy?: true }
-export type VideoPlan = { moves: PlannedMove[]; reject: string[]; errors: string[]; folder: string }
+// renames are files already in the folder on the NAS (names only) that change so Jellyfin groups the versions.
+export type VideoPlan = { moves: PlannedMove[]; reject: string[]; errors: string[]; warnings: string[]; renames: FileRename[]; folder: string }
 
 const ext = (rel: string) => {
   const m = rel.match(/\.[^./]+$/)
@@ -60,18 +65,25 @@ export function planVideoSave(input: VideoSaveInput): VideoPlan {
   const moves: PlannedMove[] = []
 
   if (input.type === 'movie') {
-    const label = input.versionLabel ? cleanName(input.versionLabel) : ''
-    const folder = (label && input.existingMovieFolder) || folderName(title, input.year, input.tmdbId, input.includeTmdbId)
+    const typed = input.versionLabel ? cleanName(input.versionLabel) : ''
+    // "Extended - part1" typed as the label means the same as choosing part 1
+    const { label, part } = input.part ? { label: typed, part: input.part } : splitPart(typed)
+    if (part !== null && (!Number.isInteger(part) || part < 1)) errors.push('Part must be 1 or more.')
+    if (input.part && splitPart(typed).part !== null) errors.push('Leave the part number out of the version label: it\'s added from "Split over discs".')
+    const version = [label, part ? `part${part}` : ''].filter(Boolean).join(' - ')
+    const folder = (version && input.existingMovieFolder) || folderName(title, input.year, input.tmdbId, input.includeTmdbId)
     const mains = input.files.filter((f) => f.role === 'main')
     if (mains.length !== 1) errors.push('Choose exactly one main feature.')
-    const stem = (input.year ? `${title} (${input.year})` : title) + (label ? ` - ${label}` : '')
+    // Jellyfin only groups versions and parts that start with the folder's exact name, [tmdbid-…] included
+    const stem = version ? `${folder} - ${version}` : input.year ? `${title} (${input.year})` : title
     for (const f of mains) moves.push({ rel: f.rel, dest: `${folder}/${stem}${ext(f.rel)}` })
     // A second copy's extras would clash with the first copy's (ARM names titles title_t00, title_t01… on every disc)
-    const extraPrefix = label ? `${label} - ` : ''
+    const extraPrefix = version ? `${version} - ` : ''
     for (const f of input.files.filter((x) => x.role === 'extra' || x.role === 'episode')) {
       moves.push({ rel: f.rel, dest: `${folder}/${f.extraFolder ?? 'extras'}/${extraFile(f, extraPrefix)}` })
     }
-    return finish(moves, reject, errors, folder, input.files)
+    const plan = finish(moves, reject, errors, folder, input.files)
+    return version ? besideExisting(plan, input, label, part) : plan
   }
 
   // TV
@@ -133,7 +145,39 @@ function finish(moves: PlannedMove[], reject: string[], errors: string[], folder
   const clashes = clashingDests(all)
   const clashing = all.filter((m) => clashes.has(destKey(m.dest)))
   if (clashing.length) errors.push(`${clashing.length} titles would be saved to the same file name. They're marked below.`)
-  return { moves: all, reject, errors, folder }
+  return { moves: all, reject, errors, warnings: [], renames: [], folder }
+}
+
+/** Fit a version (or part) in with the copies already in its folder, so Jellyfin shows them all as one movie. */
+function besideExisting(plan: VideoPlan, input: VideoSaveInput, label: string, part: number | null): VideoPlan {
+  const { folder, errors, warnings } = plan
+  const files = (input.existingMovieFolder && input.existingFiles) || []
+  const existingLabel = input.existingLabel ? cleanName(input.existingLabel) : ''
+  const same = (a: string, b: string) => a.toLowerCase() === b.toLowerCase()
+  const versions = files.flatMap((f) => versionOf(f, folder) ?? [])
+  const unlabelled = unlabelledCopies(files, folder)
+
+  plan.renames = alignVersions(files, folder, existingLabel)
+  const staying = new Set(files.filter((f) => !plan.renames.some((r) => r.from === f)).map((f) => f.toLowerCase()))
+  const taken = plan.renames.filter((r) => staying.has(r.to.toLowerCase()))
+  if (taken.length) errors.push(`Can't rename the copy on the NAS: ${taken.map((r) => r.to).join(', ')} already exists.`)
+  if (unlabelled.length && existingLabel && same(existingLabel, label)) errors.push('Give this rip and the copy on the NAS different version labels.')
+  // The unlabelled copy would be the version Jellyfin lists first, and it only plays every part of that one
+  if (part && unlabelled.length && !existingLabel)
+    errors.push(`Give the copy already on the NAS a version label too (e.g. "Theatrical"). Without one, Jellyfin plays only the first part of this version.`)
+
+  for (const f of files) {
+    if (isVideo(f) && !versions.some((v) => v.file === f))
+      warnings.push(`${f} on the NAS isn't named after its folder, so Jellyfin will list these as separate movies. Rename it first with "Review titles" on the Library page.`)
+  }
+  if (part) {
+    if (part > 1 && !versions.some((v) => v.part === part - 1 && same(v.label, label)))
+      warnings.push(`Part ${part - 1} of this version isn't on the NAS yet. Every part needs the same title, year and version label.`)
+    const otherSplit = versions.find((v) => v.part && !same(v.label, label))
+    if (otherSplit)
+      warnings.push(`Another version here is split into parts too (${otherSplit.file}). Jellyfin plays all the parts of only one version, so join one version's parts into a single file (e.g. with MKVToolNix).`)
+  }
+  return plan
 }
 
 /**

@@ -24,6 +24,13 @@
 - **Checked by hand in a browser** (Chromium) against the built app on a Mac, with a fake 12-track copy of the Top Gun 4K rip: the list, **Only this one**, **Keep all**, **▶ Listen** opening the player on that track, the plan, and the save writing only the chosen track. The same ffmpeg copy of a generated HEVC HDR10 title kept its HDR metadata (BT.2020/PQ, mastering display and content light level) and a TrueHD 5.1 track.
 - **Not tested:** a real disc on the VM, and a Dolby Vision title (none could be made for testing: check that the first one saved this way still plays as Dolby Vision in Jellyfin).
 
+**Versions of a movie, and movies split over several discs** (**Version label** and **Split over discs** on the review page):
+
+- **Unit tests** (`test/versions.test.ts`): reading versions and parts from file names, with and without the folder's `[tmdbid-…]` tag; the copies already there renamed or labelled with their subtitles and artwork; the plan for each disc, and what it refuses or warns about.
+- **Integration tests** (`test/integration/versions.test.ts`): both discs of a split movie queued one after the other next to an unlabelled copy; a version added to a `[tmdbid-…]` folder; versions kept together when the folder is renamed on the Library page. On a Mac they use a stand-in for rsync, since macOS's own doesn't have the options the app uses.
+- **Checked by hand in a browser** against the built app with fake files: disc 1 of a split movie saved next to an unlabelled copy.
+- **Not tested:** a Jellyfin server. The naming follows its documentation and the source of 12.4 and 10.10.7.
+
 **PlayStation 2 games** (the **Games** queue section and `/game/$id`):
 
 - **Unit tests:** `SYSTEM.CNF` parsing, serials, regions and safe file names (`test/ps2.test.ts`); reading the root folder and a file from ISO 9660 images built byte by byte in the test, including a listing over several sectors and files that aren't images (`test/server/iso9660.test.ts`); redump's datfile (only single-file `.iso` discs, escaped names), unzipping, the list downloaded once, kept in `STATE_DIR`, refreshed after 30 days with the old copy used if that fails, and size and checksum matching (`test/server/redump.test.ts`); game folders found in staging and other data discs and video rips left alone, PS1 discs told apart, the SHA-1 and when it's forgotten, and file names that can't leave `GAMES_DIR` (`test/server/games.test.ts`).

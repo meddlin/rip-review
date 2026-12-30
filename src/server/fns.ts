@@ -2,9 +2,10 @@
 import { promises as fs } from 'node:fs'
 import path from 'node:path'
 import { createMiddleware, createServerFn } from '@tanstack/react-start'
-import { AUDIO_EXT, findDuplicates, folderName, formatSize, guessRoles, parseFolderName, parseMbid, type VideoRole } from '../lib/media'
+import { AUDIO_EXT, cleanName, findDuplicates, folderName, formatSize, guessRoles, parseFolderName, parseMbid, type VideoRole } from '../lib/media'
 import { rankDiscs, type RipFile } from '../lib/discdb'
-import { planVideoSave, type PlannedMove, type VideoSaveInput } from '../lib/plan'
+import { destKey, planVideoSave, type PlannedMove, type VideoSaveInput } from '../lib/plan'
+import { alignVersions, renamesForFolder } from '../lib/versions'
 import type { NasShow } from '../lib/nas'
 import type { ScanStatus } from '../lib/barcode'
 import type { TrackerInput } from '../lib/tracker'
@@ -17,7 +18,7 @@ import { isAuthed, login, logout, requireAuth } from './auth'
 import * as beets from './beets'
 import { config, publicConfig } from './config'
 import { recentSaves, recordSave, savesForLabel } from './history'
-import { inPlaceConflicts, libraryIndex, moveFile, moveKeepingAudio, mountProblems, nextEpisode, renameInLibrary, reorganizeInPlace, scanMovies, scanShows, showExtras } from './library'
+import { inPlaceConflicts, libraryIndex, moveFile, moveKeepingAudio, movieFolderFiles, mountProblems, nextEpisode, renameInLibrary, reorganizeInPlace, scanMovies, scanShows, showExtras } from './library'
 import { getRelease, searchReleases } from './musicbrainz'
 import { probe } from './probe'
 import { previewInfo } from './preview'
@@ -195,7 +196,7 @@ export const tmdbEpisodes = createServerFn({ method: 'GET' }).middleware([authed
   .validator((d: { tvId: string; season: number }) => d)
   .handler(async ({ data }) => tmdbSeason(data.tvId, data.season))
 
-type SaveVideoData = Omit<VideoSaveInput, 'existingShowFolder' | 'existingMovieFolder'> & { id: string; label: string }
+type SaveVideoData = Omit<VideoSaveInput, 'existingShowFolder' | 'existingMovieFolder' | 'existingFiles'> & { id: string; label: string }
 
 async function prepareVideoSave(data: SaveVideoData) {
   const src = videoSource(data.id)
@@ -221,13 +222,16 @@ async function prepareVideoSave(data: SaveVideoData) {
   let existingShowFolder: string | null = null
   let existingMovieFolder: string | null = null
   if (data.type === 'tv') existingShowFolder = findDuplicates(await scanShows(), { title: data.title, year: data.tmdbId ? data.year : '', tmdbId: data.tmdbId })[0]?.name ?? null
-  else if (data.versionLabel?.trim()) existingMovieFolder = findDuplicates(await otherMovies(src.origin === 'library' ? src.name : null), data)[0]?.name ?? null
-  const plan = planVideoSave({ ...data, files, existingShowFolder, existingMovieFolder })
+  else if (data.versionLabel?.trim() || data.part) existingMovieFolder = findDuplicates(await otherMovies(src.origin === 'library' ? src.name : null), data)[0]?.name ?? null
+  const existingFiles = existingMovieFolder ? await movieFolderFiles(existingMovieFolder) : []
+  const plan = planVideoSave({ ...data, files, existingShowFolder, existingMovieFolder, existingFiles })
   plan.errors.push(...audioErrors)
   const root = data.type === 'movie' ? config.moviesDir : config.tvDir
   const conflicts: string[] = []
   if (src.origin === 'library') conflicts.push(...(await inPlaceConflicts({ src: folder, root, plan })))
   else for (const m of plan.moves) if (await exists(path.join(root, m.dest))) conflicts.push(m.dest)
+  // A copy that's about to be renamed can end up with the name this rip would get
+  for (const m of plan.moves) if (plan.renames.some((r) => destKey(`${plan.folder}/${r.to}`) === destKey(m.dest)) && !conflicts.includes(m.dest)) conflicts.push(m.dest)
   return { src, folder, kind, plan, root, conflicts, problems: await mountProblems(src.origin === 'library' ? [...new Set([root, config.moviesDir])] : [root]) }
 }
 
@@ -254,6 +258,8 @@ export const saveVideo = createServerFn({ method: 'POST' }).middleware([authed])
       let done = 0
       const copies: PlannedMove[] = [] // written so far
       const moved = new Set<string>() // titles that have left staging
+      // First, so nothing has been copied if it fails
+      if (p.plan.renames.length) await renameVersions(p.plan.folder, data.existingLabel, update)
       try {
         for (const [i, m] of moves.entries()) {
           const [src, dest] = [path.join(p.folder, m.rel), path.join(p.root, m.dest)]
@@ -293,9 +299,22 @@ export const saveVideo = createServerFn({ method: 'POST' }).middleware([authed])
 /** "audio track 12" / "audio tracks 1, 2": 0-based track numbers as the review page shows them. */
 const tracksText = (audio: number[]) => `audio track${audio.length === 1 ? '' : 's'} ${audio.map((a) => a + 1).join(', ')}`
 
+/**
+ * Rename the copies already in a movie folder so Jellyfin groups them with a new version. The folder is read
+ * again, since an earlier save in the queue (the movie's other disc) may have renamed them already.
+ */
+async function renameVersions(folder: string, existingLabel: string | undefined, update: (u: { message: string }) => void) {
+  const dir = path.join(config.moviesDir, folder)
+  for (const r of alignVersions(await movieFolderFiles(folder), folder, cleanName(existingLabel ?? ''))) {
+    update({ message: `Renaming ${r.from} to ${r.to}` })
+    await renameInLibrary(config.moviesDir, path.join(dir, r.from), path.join(dir, r.to))
+  }
+}
+
 /** Sort out a movie folder already in the library: rename its files in place, move unwanted titles to Rejected. */
 function reorganizeLibraryMovie(name: string, p: Awaited<ReturnType<typeof prepareVideoSave>>, data: SaveVideoData) {
   return addTask(`Sort out ${name}`, [p.folder], async (update) => {
+    if (p.plan.renames.length) await renameVersions(p.plan.folder, data.existingLabel, update)
     if (p.plan.reject.length) {
       // Same as a rip's leftovers: Restore sends them to the review queue
       const stamp = new Date().toISOString().replace(/[-:]/g, '').slice(0, 15)
@@ -571,15 +590,11 @@ export const renameMovie = createServerFn({ method: 'POST' }).middleware([authed
   .handler(async ({ data }) => {
     const from = path.join(config.moviesDir, data.name)
     assertInside(config.moviesDir, from)
-    const old = parseFolderName(data.name)
-    const oldStem = old.year ? `${old.title} (${old.year})` : old.title
-    const newStem = data.year ? `${data.title.trim()} (${data.year})` : data.title.trim()
-    const to = path.join(config.moviesDir, folderName(data.title.trim(), data.year, data.tmdbId, data.includeTmdbId))
     if (!data.title.trim()) throw new Error('Title is required.')
-    // Rename "Old (Year).mkv" / "Old (Year) - 4K.mkv" inside the folder first
-    for (const f of await fs.readdir(from)) {
-      if (f.startsWith(oldStem) && oldStem !== newStem) await renameInLibrary(config.moviesDir, path.join(from, f), path.join(from, newStem + f.slice(oldStem.length)))
-    }
+    const to = path.join(config.moviesDir, folderName(data.title.trim(), data.year, data.tmdbId, data.includeTmdbId))
+    // Rename the files named after the folder first ("Old (Year).mkv", "Old (Year) - 4K.mkv")
+    for (const r of renamesForFolder(await movieFolderFiles(data.name), data.name, path.basename(to)))
+      await renameInLibrary(config.moviesDir, path.join(from, r.from), path.join(from, r.to))
     await renameInLibrary(config.moviesDir, from, to)
     return { name: path.basename(to) }
   })
