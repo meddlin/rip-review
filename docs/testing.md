@@ -55,6 +55,12 @@
 
 **`review-rips`** (tested when it ran on the VM itself, before it moved into the image): real MusicBrainz lookups, FLAC and MP3 libraries with cover art, multi-disc folders, movie rename and extras (including bonus titles outside `extras/`), TV episode numbering (play-all and extras detection, reordering, numbering continued across discs, a disc misidentified as a movie), reject, and holding back rips that are still being written.
 
+**GitLab CI** (`.gitlab-ci.yml`: tests, images, publishing):
+
+- The scripts of the test, lint and image jobs were run on a Mac (arm64) in the same containers the jobs use. Kaniko built both images and pushed them to a throwaway registry, with its layer cache; both images passed their checks there, and `latest` pointed at the image that was checked. GitLab's linter accepts the file.
+- The merge request pipeline passed on the GitLab runner (amd64), pushing both images to the project's registry.
+- **Not tested:** the `publish` job on GitLab (it runs only on `main` and version tags), and `setup.sh` logging the VM in to the registry.
+
 **`deploy/`** (after rip-review became self-contained):
 
 - `docker compose config` validates with and without the `picard` profile (and with `COMPOSE_PROFILES=picard` in `.env`).

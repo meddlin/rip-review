@@ -2,18 +2,26 @@
 
 The project is on the self-hosted GitLab at
 [gitlab.tail08e983.ts.net/meddlin/rip-review](https://gitlab.tail08e983.ts.net/meddlin/rip-review)
-(private, on the tailnet). GitLab can push every change to GitHub
-([github.com/meddlin/rip-review](https://github.com/meddlin/rip-review)) with a push mirror.
-GitHub Actions then runs the full test suite and publishes the images to GHCR, as before.
+(private, on the tailnet). Its CI tests every change, builds the images and publishes them to the
+project's container registry, where the ripping VM can pull them. Nothing in that needs GitHub.
+
+GitLab also pushes every change to GitHub ([github.com/meddlin/rip-review](https://github.com/meddlin/rip-review))
+with a [push mirror](#push-mirror-from-gitlab-to-github). GitHub Actions still runs there and publishes
+to GHCR when it passes, for anyone using the public images.
 
 ## CI
 
-[`.gitlab-ci.yml`](../.gitlab-ci.yml) runs on every merge request and on every push to `main`:
+[`.gitlab-ci.yml`](../.gitlab-ci.yml) runs on every merge request, every push to `main` and every version tag:
 
-| Job        | What it does |
-|------------|--------------|
+| Job | What it does |
+|-----|--------------|
 | `opengrep` | Runs [Opengrep](https://github.com/opengrep/opengrep) (pinned version, checked against its sha256) with the `security` rules for JavaScript, TypeScript, Dockerfile, Bash and docker-compose from [opengrep-rules](https://github.com/opengrep/opengrep-rules), pinned to a commit. The job fails on any finding. Its reports are kept as `gl-sast-report.json` and `opengrep.sarif` in the job's artifacts. |
-| `build`    | `npm ci`, `npm run build`, `npm run typecheck` on Node 24. |
+| `build` | `npm ci`, `npm run build`, `npm run typecheck` on Node 24. |
+| `unit-tests`, `integration`, `e2e` | `npm test`, `npm run test:integration`, `npm run test:e2e`. A failed browser test keeps its screenshots and trace as artifacts. |
+| `host-setup` | `shellcheck` and `ansible-lint` on `host/`. Runs only when `host/`, the disc viewer's scripts or the CI file change. |
+| `app-image`, `disc-viewer-image` | Build the two images with [Kaniko](https://github.com/osscontainertools/kaniko) and push them to the registry. On a merge request, the disc viewer is built only when it changes. |
+| `check-image`, `check-disc-viewer` | Run the images just pushed: the tools the app needs are there, and the web page loads. |
+| `publish` | On `main`, tags both images `latest`; on a tag such as `v0.2.0`, tags them `0.2.0`. Runs only when every other job passed. |
 
 The project only lets an MR merge after its pipeline passes. Auto DevOps is off, so a branch without
 `.gitlab-ci.yml` runs no pipeline.
@@ -42,16 +50,75 @@ the user) and the HTML template string in `scripts/icons.mjs`.
 
 The jobs run on the instance runner `gitlab-server-docker` (#2) on the GitLab server: Linux amd64 with
 the **Docker** executor and the tags `linux, docker`. Each job runs in a `node:24-trixie` container. The
-build job caches npm's download cache (`.npm/`), keyed on `package-lock.json`. The image sets no locale,
+npm jobs share npm's download cache (`.npm/`), keyed on `package-lock.json`. The image sets no locale,
 so the opengrep job sets `LANG`/`LC_ALL` to `C.UTF-8`. Without it, opengrep crashes reading rule files.
 
-Image builds, the integration and browser tests, and the shellcheck/ansible-lint checks stay on GitHub
-Actions for now.
+The runner isn't privileged, so jobs can't run Docker. Kaniko builds images without it, and the checks
+use the finished image as the job's own container and as a service next to it.
+
+## The images
+
+They're in the project's registry (**Deploy → Container registry**):
+
+| Image | Tags |
+|-------|------|
+| `gitlab.tail08e983.ts.net:5050/meddlin/rip-review` | `latest`, `0.2.0`…, the full commit SHA of every build of `main`, `mr-<number>` |
+| `gitlab.tail08e983.ts.net:5050/meddlin/rip-review/disc-viewer` | the same |
+| `gitlab.tail08e983.ts.net:5050/meddlin/rip-review/cache` | Kaniko's cached layers. Safe to delete; the next build is slower. |
+
+A commit SHA tag exists as soon as the image is built, before its checks. Only `latest` and version
+tags are known to have passed.
+
+Old tags pile up. To remove them, turn on **Settings → Packages and registries → Container registry
+cleanup policies** (it never removes `latest`). The disk space comes back only when the server
+collects garbage: `sudo gitlab-ctl registry-garbage-collect -m` (the registry is down while it runs).
+
+## Pulling the images on the VM
+
+The registry is private and only on the tailnet, so the VM needs both of these, once.
+
+**1. Put the VM on the tailnet.** On the VM, [install Tailscale](https://tailscale.com/docs/install/linux), then:
+
+```bash
+sudo tailscale up
+```
+
+Open the link it prints and approve the VM. In the Tailscale admin console, turn off key expiry for it,
+or it drops off after a few months. Then check it reaches the registry; `401` is right (it wants a login):
+
+```bash
+curl -s -o /dev/null -w '%{http_code}\n' https://gitlab.tail08e983.ts.net:5050/v2/
+```
+
+**2. Make a deploy token.** In GitLab: **Settings → Repository → Deploy tokens → Add token**, named
+`ripper-vm`, with only the `read_registry` scope. GitLab shows the token once. Put it in `host/settings.yml`
+on your own computer:
+
+```yaml
+rip_review_image: gitlab.tail08e983.ts.net:5050/meddlin/rip-review
+disc_viewer_image: gitlab.tail08e983.ts.net:5050/meddlin/rip-review/disc-viewer
+registry_username: "gitlab+deploy-token-…"
+registry_password: "…"
+```
+
+Then apply it:
+
+```bash
+cd host && ./setup.sh --tags rip_review
+```
+
+That logs the VM's Docker in to the registry, points `/opt/rip-review/.env` at the images, pulls them and
+restarts rip-review. From then on, updates work as in [Update the VM](../README.md#update-the-vm).
+
+**Without `setup.sh`:** run `sudo docker login gitlab.tail08e983.ts.net:5050` with the token on the VM, copy the
+current `deploy/compose.yaml` over, and set `RIP_REVIEW_IMAGE` and `DISC_VIEWER_IMAGE` in `.env`.
+
+**To go back to GitHub's images:** remove those four lines from `settings.yml` and run the same command.
 
 ## Push mirror from GitLab to GitHub
 
 The push mirror pushes branches and tags to GitHub within a few minutes of every push to GitLab.
-Merges on GitLab then reach GitHub `main` and trigger the GitHub Actions publish.
+Merges on GitLab then reach GitHub `main`, and GitHub Actions runs there. The VM doesn't depend on it.
 
 ### 1. Make a GitHub token
 

@@ -13,17 +13,19 @@ Web app for reviewing rips from [ARM](https://github.com/automatic-ripping-machi
 - **Use:** [`docs/usage.md`](docs/usage.md): reviewing movies, TV and music, the library, the terminal command, troubleshooting.
 - **Features:** [`docs/features.md`](docs/features.md): what rip-review adds to ARM.
 - [What was tested](docs/testing.md).
-- **GitLab:** [`docs/gitlab.md`](docs/gitlab.md): the GitLab repo, its CI (opengrep and build on every MR), and the push mirror to GitHub.
+- **GitLab:** [`docs/gitlab.md`](docs/gitlab.md): the GitLab repo, its CI (tests, images and publishing), pulling the images on the VM, and the push mirror to GitHub.
 
 ## Update the VM
 
 For a VM set up with `host/setup.sh`. Run these steps on your own computer, not on the VM: `/opt/rip-review` on the VM is a copy of `deploy/` made by the playbook, not a git checkout, so there's nothing there to `git pull`.
 
-1. **Wait for the image.** Each merge to `main` publishes a new `latest` image once the `build-and-push` workflow passes (a few minutes). Check it has finished:
+1. **Wait for the image.** Each merge to `main` publishes a new `latest` image once its GitLab pipeline passes. Check it has finished:
 
    ```bash
-   gh run list --branch main --workflow build.yml --limit 1
+   glab ci list --ref main --per-page 1
    ```
+
+   (This is for a VM that pulls from GitLab: [set that up once](docs/gitlab.md#pulling-the-images-on-the-vm). A VM on GitHub's images waits for `gh run list --branch main --workflow build.yml --limit 1` instead.)
 
 2. **Update the checkout that holds your `host/inventory.ini` and `host/settings.yml`.** Both files are git-ignored, so pulling keeps them. The playbook copies `deploy/` from this checkout to the VM, so it must be on an up-to-date `main`, not an older branch:
 
@@ -53,7 +55,7 @@ For a VM set up with `host/setup.sh`. Run these steps on your own computer, not 
    sudo docker inspect rip-review --format '{{index .Config.Labels "org.opencontainers.image.revision"}}'
    ```
 
-   The second command prints the commit the running image was built from; it should match `git rev-parse origin/main`. Then open `http://<vm>:8090`.
+   The second command prints the commit the running image was built from; it should be the newest commit on `main`. Then open `http://<vm>:8090`.
 
 ### Quicker: only the app changed
 
@@ -121,6 +123,8 @@ docker run --rm -p 3300:3000 --user 1001:1001 \
 Settings are environment variables, all listed in [`deploy/.env.example`](deploy/.env.example) and read in `src/server/config.ts`. beets reads `deploy/beets/config.yaml` (copied into the image as `/etc/beets/config.yaml`).
 
 ## Release
+
+GitLab CI tests every merge request and publishes the images the ripping VM runs: see [`docs/gitlab.md`](docs/gitlab.md#ci). The rest of this section is about the GitHub mirror, which publishes the public images.
 
 GitHub Actions ([`.github/workflows/build.yml`](.github/workflows/build.yml)) runs eight checks on every push and pull request:
 

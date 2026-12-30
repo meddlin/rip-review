@@ -10,7 +10,7 @@ rip-review runs as one Docker container on the same host as [ARM](https://github
 | `.env.example` | Every setting, with its default. Copy to `.env` |
 | `beets/config.yaml` | beets config: FLAC library on the NAS, MP3 copy for Navidrome, naming, cover art |
 
-The image is `ghcr.io/meddlin/rip-review` (public); the optional disc viewer is `ghcr.io/meddlin/rip-review-disc-viewer`, built from [`disc-viewer/`](../disc-viewer/). It contains the app, beets, ffmpeg, rsync, Chromaprint and the `review-rips` terminal command, so the host needs none of them.
+The image is `ghcr.io/meddlin/rip-review` (public; to pull from the GitLab project instead, see [gitlab.md](gitlab.md#pulling-the-images-on-the-vm)); the optional disc viewer is `ghcr.io/meddlin/rip-review-disc-viewer`, built from [`disc-viewer/`](../disc-viewer/). It contains the app, beets, ffmpeg, rsync, Chromaprint and the `review-rips` terminal command, so the host needs none of them.
 
 ## What the host needs
 

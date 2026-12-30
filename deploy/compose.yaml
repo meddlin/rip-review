@@ -18,7 +18,7 @@ x-logging: &logging
 
 services:
   rip-review:
-    image: ghcr.io/meddlin/rip-review:${RIP_REVIEW_VERSION:-latest}
+    image: ${RIP_REVIEW_IMAGE:-ghcr.io/meddlin/rip-review}:${RIP_REVIEW_VERSION:-latest}
     container_name: rip-review
     restart: unless-stopped
     logging: *logging
@@ -62,7 +62,7 @@ services:
   # VLC in the browser, for browsing the menus of the disc in the drive (docs/deploy.md#disc-viewer-optional)
   disc-viewer:
     profiles: [disc-viewer]
-    image: ghcr.io/meddlin/rip-review-disc-viewer:${RIP_REVIEW_VERSION:-latest}
+    image: ${DISC_VIEWER_IMAGE:-ghcr.io/meddlin/rip-review-disc-viewer}:${RIP_REVIEW_VERSION:-latest}
     container_name: disc-viewer
     restart: unless-stopped
     logging: *logging
